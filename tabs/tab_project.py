@@ -89,6 +89,32 @@ def _percent(value: float) -> str:
     return f"{value:.1f}%".replace(".", ",")
 
 
+def _show_chart(chart: go.Figure, key: str, alt: str):
+    """Колёсико над графиком оставляем для прокрутки страницы."""
+    st.plotly_chart(chart, width="stretch", key=key, alt=alt,
+                    config={"scrollZoom": False})
+
+
+def _summary_chart(data: pd.DataFrame, key: str, alt: str, *,
+                   horizontal: bool = False, line: bool = False):
+    chart = go.Figure()
+    colors = ("#94A3B8", "#4F46E5") if len(data.columns) > 1 else ("#4F46E5",)
+    for column, color in zip(data.columns, colors):
+        if line:
+            chart.add_scatter(x=data.index, y=data[column], name=column,
+                              mode="lines+markers", line_color=color)
+        else:
+            chart.add_bar(x=data[column] if horizontal else data.index,
+                          y=data.index if horizontal else data[column],
+                          orientation="h" if horizontal else "v",
+                          name=column, marker_color=color)
+    chart.update_layout(barmode="stack", showlegend=len(data.columns) > 1,
+                        margin=dict(l=10, r=20, t=20, b=40))
+    if horizontal:
+        chart.update_yaxes(autorange="reversed")
+    _show_chart(chart, key, alt)
+
+
 def render(ctx: dict | None = None):
     overview, dynamics, distributors = st.tabs(["Обзор", "Динамика", "Дистрибьюторы"])
     with overview:
@@ -152,7 +178,8 @@ def _render_dimension(ctx, fields, title):
     order_column = "Сумма заказов, руб. (Текущий период)"
     top = result.sort_values(order_column, ascending=False).head(15).copy()
     top["Разрез"] = top[fields].fillna("(не указано)").astype(str).agg(" / ".join, axis=1)
-    st.bar_chart(top.set_index("Разрез")[["Сумма заказов, руб. (Прошлый период)", order_column]], horizontal=True)
+    _summary_chart(top.set_index("Разрез")[["Сумма заказов, руб. (Прошлый период)", order_column]],
+                   "project_distributor_orders", "Сумма заказов по дистрибьюторам за два периода", horizontal=True)
     output = BytesIO()
     result.to_excel(output, index=False, sheet_name="Сравнение", engine="openpyxl")
     st.download_button("Скачать таблицу Excel", output.getvalue(), file_name="project_comparison.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"project_export_{fields[0]}")
@@ -180,14 +207,14 @@ def _render_dynamics(ctx):
         count_chart.add_bar(x=data.index, y=data[f"Количество — {suffix}"], name=label, marker_color=color, hovertemplate="%{x}<br>Предложений: %{y:,.0f}<extra>%{fullData.name}</extra>")
     count_chart.update_layout(title="Количество предложений по дистрибьюторам", barmode="group", xaxis_title="Дистрибьютор", yaxis_title="Количество предложений", height=height, margin=dict(l=10, r=20, t=60, b=40))
     count_chart.update_xaxes(automargin=True, tickangle=-45)
-    st.plotly_chart(count_chart, width="stretch", key="project_dynamics_count")
+    _show_chart(count_chart, "project_dynamics_count", "Количество предложений по дистрибьюторам")
 
     money_chart = go.Figure()
     for metric, suffix, label, color in (("Предложения", "прошлый", labels[0], "#94A3B8"), ("Предложения", "текущий", labels[1], "#4F46E5"), ("Заказы", "прошлый", labels[0], "#CBD5E1"), ("Заказы", "текущий", labels[1], "#B45309")):
         money_chart.add_bar(x=data.index, y=data[f"{metric} — {suffix}"], name=f"{metric}: {label}", marker_color=color, hovertemplate="%{x}<br>%{y:,.2f} ₽<extra>%{fullData.name}</extra>")
     money_chart.update_layout(title="Суммы предложений и заказов по дистрибьюторам", barmode="group", xaxis_title="Дистрибьютор", yaxis_title="Сумма без НДС, ₽", height=height, margin=dict(l=10, r=20, t=60, b=40))
     money_chart.update_xaxes(automargin=True, tickangle=-45)
-    st.plotly_chart(money_chart, width="stretch", key="project_dynamics_amount")
+    _show_chart(money_chart, "project_dynamics_amount", "Суммы предложений и заказов по дистрибьюторам")
     st.caption("Предложения — стоимость для дистрибьютора без НДС. Заказы отнесены к дате создания предложения, а не к дате заказа.")
     if any(part.empty for part in periods):
         st.warning("В одном из выбранных интервалов нет записей. Проверьте выгрузки и фильтры.")
@@ -224,7 +251,7 @@ def _render_overview(ctx: dict | None = None):
                               Предложения=("Стоимость для клиента, руб.", "sum"),
                               Заказы=("Заказы, руб.", "sum"))
                          .sort_values("Записей", ascending=False))
-        st.bar_chart(stage_summary[["Записей"]])
+        _summary_chart(stage_summary[["Записей"]], "project_stages", "Количество записей по стадиям")
         st.dataframe(stage_summary.style.format({"Предложения": "{:,.0f}", "Заказы": "{:,.0f}"}), use_container_width=True)
     with right:
         st.subheader("ТОП-10 дистрибьюторов по стоимости предложений")
@@ -233,7 +260,7 @@ def _render_overview(ctx: dict | None = None):
                              Предложения=("Стоимость для клиента, руб.", "sum"),
                              Заказы=("Заказы, руб.", "sum"))
                         .sort_values("Предложения", ascending=False))
-        st.bar_chart(dist_summary.head(10)[["Предложения"]])
+        _summary_chart(dist_summary.head(10)[["Предложения"]], "project_top_distributors", "ТОП-10 дистрибьюторов по стоимости предложений")
         st.dataframe(dist_summary.head(10).style.format({"Предложения": "{:,.0f}", "Заказы": "{:,.0f}"}), use_container_width=True)
 
     st.subheader("Сводная таблица: дистрибьютор → город")
@@ -257,10 +284,10 @@ def _render_overview(ctx: dict | None = None):
         m1, m2 = st.columns(2)
         with m1:
             st.caption("Стоимость предложений, руб.")
-            st.line_chart(monthly[["Предложения"]])
+            _summary_chart(monthly[["Предложения"]], "project_monthly_offers", "Стоимость предложений по месяцам", line=True)
         with m2:
             st.caption("Сумма заказов, руб.")
-            st.line_chart(monthly[["Заказы"]])
+            _summary_chart(monthly[["Заказы"]], "project_monthly_orders", "Сумма заказов по месяцам", line=True)
 
     st.subheader("Детализация проектных записей")
     detail_columns = [

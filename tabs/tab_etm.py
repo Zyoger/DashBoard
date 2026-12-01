@@ -287,6 +287,7 @@ def _contribution(frame, dimension, base_total):
 
 def _render_contribution(frame, dimension, base_total, key):
     contribution = _contribution(frame, dimension, base_total)
+    height = max(360, 28 * len(contribution) + 100)
     fig = go.Figure(go.Bar(
         x=contribution["Изменение продаж"], y=contribution[dimension],
         orientation="h",
@@ -297,16 +298,19 @@ def _render_contribution(frame, dimension, base_total, key):
     fig.add_vline(x=0, line_color="gray")
     fig.update_layout(
         xaxis_title=f"Факт {CURR_YEAR} − факт {BASE_YEAR}", yaxis_title="",
-        height=max(360, 28 * len(contribution) + 100),
+        height=height,
     )
-    st.plotly_chart(fig, width="stretch", key=key,
-                    alt=f"Вклад {dimension} в изменение продаж за выбранный период")
-    if not base_total:
-        st.caption("Вклад в общий YoY не рассчитан: суммарный факт базового года равен нулю.")
-    st.dataframe(contribution, hide_index=True, width="stretch", column_config={
-        column: st.column_config.NumberColumn(format="%.0f")
-        for column in contribution.select_dtypes(include="number").columns
-    })
+    chart_column, table_column = st.columns(2)
+    with chart_column:
+        st.plotly_chart(fig, width="stretch", height=height, key=key,
+                        alt=f"Вклад {dimension} в изменение продаж за выбранный период")
+        if not base_total:
+            st.caption("Вклад в общий YoY не рассчитан: суммарный факт базового года равен нулю.")
+    with table_column:
+        st.dataframe(contribution, hide_index=True, width="stretch", height=height, column_config={
+            column: st.column_config.NumberColumn(format="%.0f")
+            for column in contribution.select_dtypes(include="number").columns
+        })
 
 
 def _op_monthly_execution(frame, months):
@@ -314,6 +318,92 @@ def _op_monthly_execution(frame, months):
     plan = frame.groupby("ОП")[[f"План_{m}_{CURR_YEAR}" for m in months]].sum()
     actual.columns = plan.columns = [MONTHS[m - 1] for m in months]
     return actual.div(plan.where(plan != 0)).mul(100).sort_index()
+
+
+def _cumulative_dimension_execution(frame, dimension, months):
+    """Выполнение — отношение накопленных сумм, а не среднее процентов."""
+    records = []
+    for name, group in frame.groupby(dimension, dropna=False, sort=True):
+        actual = plan = 0.0
+        for month in sorted(months):
+            actual += float(group[f"Факт_{month}_{CURR_YEAR}"].sum())
+            plan += float(group[f"План_{month}_{CURR_YEAR}"].sum())
+            records.append({dimension: str(name), "Месяц": MONTHS[month - 1],
+                            LBL_CUM_FACT_CURR: actual, LBL_CUM_PLAN_CURR: plan,
+                            "Выполнение, %": _pct(actual, plan)})
+    return pd.DataFrame(records, columns=[dimension, "Месяц", LBL_CUM_FACT_CURR,
+                                         LBL_CUM_PLAN_CURR, "Выполнение, %"])
+
+
+def _render_cumulative_dimensions(context):
+    sources = context.get("overview_dimensions", {})
+    errors = context.get("overview_dimension_errors", {})
+    st.caption(
+        "Столбцы — накопленный факт, медные горизонтальные отметки — собственный план "
+        "каждой категории или специализации за весь выбранный период. "
+        "Процент выполнения показан в подсказке. Оба графика учитывают общие "
+        "фильтры ЭТМ; фильтр категории или специализации применяется к своему разрезу. "
+        "При нулевом накопленном плане процент не рассчитывается."
+    )
+    for dimension, title, key in (
+        ("Товарная категория", "Выполнение с накопительным итогом по товарным категориям", "etm_cumulative_categories"),
+        ("Специализация", "Выполнение с накопительным итогом по специализациям", "etm_cumulative_specializations"),
+    ):
+        st.subheader(title)
+        if dimension in errors:
+            st.warning(f"Не удалось подготовить график «{dimension}»: {errors[dimension]}")
+            continue
+        if dimension not in sources:
+            st.info(f"Нет данных для разреза «{dimension}».")
+            continue
+        rows, available = sources[dimension]
+        if dimension == "Специализация":
+            names = (rows[dimension].astype("string").fillna("").str.casefold()
+                     .str.replace(r"[\s\u200b\ufeff]+", " ", regex=True).str.strip()
+                     .str.strip("()[]<> "))
+            rows = rows.loc[~names.isin([
+                "", "пусто", "пустая", "не указано", "не указан", "не задано",
+                "без специализации", "нет специализации", "nan", "none", "null", "na", "n/a",
+                "-", "—", "–",
+            ])]
+        months = sorted(m for m in available if context["period_start"] <= m <= context["period_end"])
+        if rows.empty or not months:
+            st.info("По выбранным фильтрам и периоду данных нет.")
+            continue
+        data = (_cumulative_dimension_execution(rows, dimension, months)
+                .groupby(dimension, sort=False).tail(1))
+        if dimension == "Специализация":
+            data = data.loc[
+                data["Выполнение, %"].notna()
+                & ((data[LBL_CUM_FACT_CURR] != 0) | (data[LBL_CUM_PLAN_CURR] != 0))
+            ]
+        data = data.sort_values(LBL_CUM_FACT_CURR, ascending=False, na_position="last", kind="stable")
+        if data.empty:
+            st.info("По выбранным фильтрам и периоду нет данных для графика.")
+            continue
+        fig = go.Figure()
+        data["Выполнение для подсказки"] = data["Выполнение, %"].map(
+            lambda value: f"{value:.1f}%" if pd.notna(value) else "не рассчитано"
+        )
+        details = data[[LBL_CUM_FACT_CURR, LBL_CUM_PLAN_CURR, "Выполнение для подсказки"]]
+        hover = ("%{x}<br>Накопленный факт: %{customdata[0]:,.0f}"
+                 "<br>Накопленный план: %{customdata[1]:,.0f}"
+                 "<br>Выполнение: %{customdata[2]}<extra>%{fullData.name}</extra>")
+        fig.add_bar(
+            x=data[dimension], y=data[LBL_CUM_FACT_CURR], marker_color="#4F46E5",
+            name=LBL_CUM_FACT_CURR, customdata=details, hovertemplate=hover,
+        )
+        fig.add_scatter(
+            x=data[dimension], y=data[LBL_CUM_PLAN_CURR], mode="markers",
+            name=LBL_CUM_PLAN_CURR, customdata=details, hovertemplate=hover,
+            marker=dict(symbol="line-ew", size=30, color="#B45309",
+                        line=dict(color="#B45309", width=3)),
+        )
+        fig.update_layout(xaxis_title=dimension, yaxis_title="Накопленное значение из выгрузки",
+                          legend=dict(orientation="h", y=1.12), height=520)
+        fig.update_xaxes(type="category", categoryorder="array",
+                         categoryarray=data[dimension].tolist(), tickangle=-45, automargin=True)
+        st.plotly_chart(fig, width="stretch", key=key, alt=title, config={"scrollZoom": False})
 
 
 def _excel_report(summary, by_op, by_dimension, monthly, source_rows):
@@ -372,8 +462,8 @@ def render(ctx):
 #        f"сравнение YoY — с теми же месяцами {BASE_YEAR} года."
 #    )
 
-    overview_tab, dynamics_tab, op_tab, detail_tab = st.tabs(
-        ["📊 Обзор", "📈 Динамика", "🏙 По ОП", "📋 Детализация"]
+    overview_tab, dynamics_tab, op_tab = st.tabs(
+        ["📊 Обзор", "📈 Динамика", "🏙 По ОП"]
     )
 
     # Данные для всех разделов
@@ -422,19 +512,6 @@ def render(ctx):
         k4.metric("Отклонение от плана", _fmt(gap), delta="выше плана" if gap >= 0 else "ниже плана", delta_color="normal" if gap >= 0 else "inverse")
         k5.metric(LBL_FACT_BASE, _fmt(fact_base_total))
 
-        st.subheader(f"Вклад в изменение продаж: {BASE_YEAR} → {CURR_YEAR}")
-        st.caption(
-            "Изменение — разница факта за выбранный период и тех же месяцев прошлого года. "
-            "Вклад в общий YoY — эта разница, делённая на общий факт базового года, в процентных пунктах."
-        )
-        left, right = st.columns(2)
-        with left:
-            st.markdown("### По ОП")
-            _render_contribution(by_op, "ОП", fact_base_total, "etm_contribution_op")
-        with right:
-            st.markdown(f"### {dimension}")
-            _render_contribution(by_dimension, dimension, fact_base_total, "etm_contribution_dimension")
-
         st.subheader("Динамика по месяцам")
         month_names = [MONTHS[m - 1] for m in months]
         dyn_fig = go.Figure()
@@ -456,6 +533,18 @@ def render(ctx):
                               yaxis_title="Значение из выгрузки",
                               xaxis_title="Месяц")
         st.plotly_chart(_apply_year_palette(dyn_fig), width="stretch")
+
+        st.subheader(f"Вклад в изменение продаж: {BASE_YEAR} → {CURR_YEAR}")
+        st.caption(
+            "Изменение — разница факта за выбранный период и тех же месяцев прошлого года. "
+            "Вклад в общий YoY — эта разница, делённая на общий факт базового года, в процентных пунктах."
+        )
+        st.markdown("### По ОП")
+        _render_contribution(by_op, "ОП", fact_base_total, "etm_contribution_op")
+        st.markdown(f"### {dimension}")
+        _render_contribution(by_dimension, dimension, fact_base_total, "etm_contribution_dimension")
+
+        _render_cumulative_dimensions(etm_context)
 
         st.subheader("Сравнение Севера и Юга")
         if not by_geo.empty:
@@ -488,6 +577,23 @@ def render(ctx):
         st.subheader("Рейтинг ОП — зоны внимания вверху")
         op_show = by_op[["География", "ОП", LBL_FACT_CURR, LBL_PLAN_CURR, "Выполнение, %", LBL_YOY, "Отклонение от плана", "Статус"]].copy()
         st.dataframe(_display_df(op_show.head(30)), width="stretch", hide_index=True)
+
+        summary = pd.DataFrame([
+            {"Показатель": LBL_FACT_CURR, "Значение": fact_curr_total},
+            {"Показатель": LBL_PLAN_CURR, "Значение": plan_curr_total},
+            {"Показатель": "Выполнение плана, %", "Значение": execution},
+            {"Показатель": LBL_FACT_BASE, "Значение": fact_base_total},
+            {"Показатель": LBL_YOY, "Значение": yoy},
+            {"Показатель": "Отклонение от плана", "Значение": gap},
+        ])
+        report = _excel_report(summary, by_op, by_dimension, monthly, filtered)
+        st.download_button(
+            "📥 Скачать отчёт Excel",
+            data=report,
+            file_name=f"ETM_аналитика_{kind}_{period_start:02d}-{period_end:02d}_{CURR_YEAR}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            width="stretch",
+        )
 
     with dynamics_tab:
         st.subheader(f"Факт {BASE_YEAR} и {CURR_YEAR} и план {CURR_YEAR} по месяцам")
@@ -621,27 +727,3 @@ def render(ctx):
                     legend_title="",
                 )
                 st.plotly_chart(_apply_year_palette(fig_top), width="stretch", key=f"etm_op_top10_{op}")
-
-    with detail_tab:
-        st.subheader("Детализация по ОП")
-        st.dataframe(_display_df(by_op), width="stretch", hide_index=True)
-        st.subheader(f"Детализация по {dimension.lower()}")
-        st.dataframe(_display_df(by_dimension), width="stretch", hide_index=True)
-
-        summary = pd.DataFrame([
-            {"Показатель": LBL_FACT_CURR, "Значение": fact_curr_total},
-            {"Показатель": LBL_PLAN_CURR, "Значение": plan_curr_total},
-            {"Показатель": "Выполнение плана, %", "Значение": execution},
-            {"Показатель": LBL_FACT_BASE, "Значение": fact_base_total},
-            {"Показатель": LBL_YOY, "Значение": yoy},
-            {"Показатель": "Отклонение от плана", "Значение": gap},
-        ])
-        report = _excel_report(summary, by_op, by_dimension, monthly, filtered)
-        st.download_button(
-            "📥 Скачать отчёт Excel",
-            data=report,
-            file_name=f"ETM_аналитика_{kind}_{period_start:02d}-{period_end:02d}_{CURR_YEAR}.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            width="stretch",
-        )
-

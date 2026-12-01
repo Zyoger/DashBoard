@@ -136,10 +136,10 @@ def _summary(frame, field, base_year, curr_year):
     return result
 
 
-def _table(frame, base_year, curr_year):
+def _table(frame, base_year, curr_year, *, height="auto"):
     base_label = f"Факт {base_year}" + (" (база)" if base_year == curr_year else "")
     st.dataframe(_display_df(frame.rename(columns={PREV: base_label, FACT: f"Факт {curr_year}"})),
-                 width="stretch", hide_index=True, alt="Сводные показатели Русского Света")
+                 width="stretch", height=height, hide_index=True, alt="Сводные показатели Русского Света")
 
 
 def _series_chart(frame, base_year, curr_year, cumulative=False, bars=False):
@@ -167,10 +167,14 @@ def _contribution(frame, label, base_total, base_year, curr_year, key):
     fig = go.Figure(go.Bar(x=data["Изменение продаж"], y=data.index, orientation="h",
                            marker_color=["#2ca02c" if v >= 0 else "#d62728" for v in data["Изменение продаж"]]))
     fig.add_vline(x=0, line_color="gray")
+    height = max(360, len(data) * 28 + 100)
     fig.update_layout(xaxis_title=f"Факт {curr_year} − факт {base_year}, руб.", yaxis_title="",
-                      height=max(360, len(data) * 28 + 100))
-    st.plotly_chart(fig, width="stretch", key=key, alt=f"Вклад {label} в изменение продаж")
-    _table(data.reset_index(), base_year, curr_year)
+                      height=height)
+    chart_column, table_column = st.columns(2)
+    with chart_column:
+        st.plotly_chart(fig, width="stretch", height=height, key=key, alt=f"Вклад {label} в изменение продаж")
+    with table_column:
+        _table(data.reset_index(), base_year, curr_year, height=height)
 
 
 def _prepare(ctx):
@@ -219,7 +223,7 @@ def _prepare(ctx):
 
 
 def render(ctx):
-    st.title("Русский Свет")
+    st.title("Русский Свет — аналитика продаж")
     prepared = _prepare(ctx)
     if prepared is None:
         st.info("По выбранным фильтрам нет продаж дистрибьютора «Русский Свет».")
@@ -240,17 +244,14 @@ def render(ctx):
         cols[2].metric("Выполнение плана", f"{execution:.1f}%" if execution is not None else "—")
         cols[3].metric("Отклонение от плана", fmt_rub(actual - target))
         cols[4].metric(f"Факт {base_year}", fmt_rub(previous))
-        st.subheader(f"Вклад в изменение продаж: {base_year} → {curr_year}")
-        st.caption("Изменение — разница факта двух лет. Вклад в общий YoY — эта разница, делённая на общий факт базового года, в процентных пунктах.")
-        left, right = st.columns(2)
-        with left:
-            st.markdown("### По офисам")
-            _contribution(offices, "Город", previous, base_year, curr_year, "rs_contribution_offices")
-        with right:
-            st.markdown("### По материалам")
-            _contribution(materials, "Материал", previous, base_year, curr_year, "rs_contribution_materials")
         st.subheader("Динамика по месяцам")
         st.plotly_chart(_series_chart(monthly, base_year, curr_year), width="stretch", key="rs_overview_monthly", alt="Факт двух лет и месячный план Русского Света")
+        st.subheader(f"Вклад в изменение продаж: {base_year} → {curr_year}")
+        st.caption("Изменение — разница факта двух лет. Вклад в общий YoY — эта разница, делённая на общий факт базового года, в процентных пунктах.")
+        st.markdown("### По офисам")
+        _contribution(offices, "Город", previous, base_year, curr_year, "rs_contribution_offices")
+        st.markdown("### По материалам")
+        _contribution(materials, "Материал", previous, base_year, curr_year, "rs_contribution_materials")
         st.subheader("Сравнение офисов")
         left, right = st.columns(2)
         with left:

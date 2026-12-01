@@ -336,37 +336,40 @@ def _render_overview(ctx):
             width="stretch", hide_index=True, height=600,
         )
 
-    # ---------- редактор общего плана по кварталам ----------
-    with st.expander("✏️ Общий план по кварталам — редактирование"):
-        st.caption("Формат: Год | Квартал | План без НДС. План общий, "
-                   "не привязан к дистрибьюторам. "
-                   "Хранится в памяти сессии и не записывается на диск.")
 
-        years_all = sorted(int(y) for y in ctx["sales"]["Год"].dropna().unique())
 
-        edited = st.data_editor(
-            plans,
-            num_rows="dynamic",
-            width="stretch",
-            column_config={
-                "Год": st.column_config.SelectboxColumn(
-                    "Год", options=years_all, required=True),
-                "Квартал": st.column_config.SelectboxColumn(
-                    "Квартал", options=[1, 2, 3, 4], required=True),
-                "План_без_НДС": st.column_config.NumberColumn(
-                    "План_без_НДС", min_value=0, step=1_000_000, format="%d"),
-            },
-            key="plans_editor",
-        )
+def _render_plans(ctx):
+    plans = ctx["plans"]
+    st.subheader("✏️ Общий план по кварталам — редактирование")
+    st.caption("Формат: Год | Квартал | План без НДС. План общий, "
+               "не привязан к дистрибьюторам. "
+               "Хранится в памяти сессии и не записывается на диск.")
 
-        col_a, col_b = st.columns([1, 1])
-        if col_a.button("💾 Сохранить план", type="primary"):
-            st.session_state["plans_df"] = edited
-            st.success("План сохранён в рамках текущей сессии.")
-            st.rerun()
-        if col_b.button("↩️ Вернуть план по умолчанию"):
-            st.session_state.pop("plans_df", None)
-            st.rerun()
+    years_all = sorted(int(y) for y in ctx["sales"]["Год"].dropna().unique())
+
+    edited = st.data_editor(
+        plans,
+        num_rows="dynamic",
+        width="stretch",
+        column_config={
+            "Год": st.column_config.SelectboxColumn(
+                "Год", options=years_all, required=True),
+            "Квартал": st.column_config.SelectboxColumn(
+                "Квартал", options=[1, 2, 3, 4], required=True),
+            "План_без_НДС": st.column_config.NumberColumn(
+                "План_без_НДС", min_value=0, step=1_000_000, format="%d"),
+        },
+        key="plans_editor",
+    )
+
+    col_a, col_b = st.columns([1, 1])
+    if col_a.button("💾 Сохранить план", type="primary"):
+        st.session_state["plans_df"] = edited
+        st.success("План сохранён в рамках текущей сессии.")
+        st.rerun()
+    if col_b.button("↩️ Вернуть план по умолчанию"):
+        st.session_state.pop("plans_df", None)
+        st.rerun()
 
 
 def _render_summary(ctx):
@@ -690,8 +693,8 @@ def _render_summary(ctx):
 
 def render(ctx):
     st.title("Динамика продаж")
-    overview_tab, summary_tab, cities_tab = st.tabs(
-        ["Обзор", "Сводная таблица", "🏙 Города"]
+    overview_tab, summary_tab, cities_tab, plans_tab = st.tabs(
+        ["Обзор", "Сводная таблица", "🏙 Города", "Планы"]
     )
     with overview_tab:
         _render_overview(ctx)
@@ -706,3 +709,5 @@ def render(ctx):
             st.info("По выбранным фильтрам продаж нет данных.")
         else:
             _render_city_cards(ctx)
+    with plans_tab:
+        _render_plans(ctx)

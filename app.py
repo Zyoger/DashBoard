@@ -9,7 +9,7 @@ from plans import load_plans
 from project_analytics import validate_offers, month_bounds, distributor_group
 from tabs import tab_dynamics, tab_project, tab_rs, tab_etm, tab_partners, tab_test
 
-APP_VERSION = "1.2.1"
+APP_VERSION = "1.2.17"
 
 st.set_page_config(page_title="Dashboard DKS", layout="wide")
 
@@ -23,10 +23,10 @@ SALES_FILTER_KEYS = ["sales_city", "sales_dist", "sales_material",
 
 MAIN_TAB_FILTERS = {
     "📈 Динамика": "main_filter_sales",
-    "🤝 Проектное взаимодействие": "main_filter_project",
-    "🟦 Русский Свет": "main_filter_rs",
     "🟧 ЭТМ": "main_filter_etm",
+    "🟦 Русский Свет": "main_filter_rs",
     "👥 Партнеры": "main_filter_partners",
+    "🤝 Проектное взаимодействие": "main_filter_project",
 }
 
 
@@ -349,6 +349,27 @@ with st.sidebar:
                     "period_end": period_end,
                     "fact_months": etm_fact_months,
                 }
+                # Каждый разрез читается со своего листа: категории и
+                # специализации нельзя объединять, иначе суммы задвоятся.
+                overview_dimensions = {}
+                overview_dimension_errors = {}
+                for overview_kind, (overview_sheet, overview_dimension) in ETM_SHEETS.items():
+                    try:
+                        if overview_kind == etm_kind:
+                            overview_rows, overview_months = filtered_etm, etm_fact_months
+                        else:
+                            overview_rows, overview_months = tab_etm._read_etm(
+                                st.session_state["etm_bytes"], overview_sheet,
+                                engine=st.session_state["etm_engine"],
+                                expected_dimension=overview_dimension,
+                            )
+                            for field, chosen in selected_filters.items():
+                                overview_rows = overview_rows[overview_rows[field].astype(str).isin(chosen)]
+                        overview_dimensions[overview_dimension] = (overview_rows, overview_months)
+                    except ValueError as exc:
+                        overview_dimension_errors[overview_dimension] = str(exc)
+                etm_context["overview_dimensions"] = overview_dimensions
+                etm_context["overview_dimension_errors"] = overview_dimension_errors
             except Exception as exc:
                 etm_error = str(exc)
                 st.error(f"Не удалось прочитать выгрузку ЭТМ: {exc}")
@@ -504,16 +525,16 @@ ctx = {
 # =====================================================================
 # ВКЛАДКИ — только визуализация и аналитика
 # =====================================================================
-tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+tab_dynamics_view, tab_etm_view, tab_rs_view, tab_partners_view, tab_project_view, tab_test_view = st.tabs([
     "📈 Динамика",
-    "🤝 Проектное взаимодействие",
-    "🟦 Русский Свет",
     "🟧 ЭТМ",
+    "🟦 Русский Свет",
     "👥 Партнеры",
+    "🤝 Проектное взаимодействие",
     "🧪 Тест",
 ], key="main_dashboard_tab", on_change=_on_main_tab_change)
 
-with tab1:
+with tab_dynamics_view:
     if sales is None:
         st.info("Для отображения динамики загрузите файл продаж в боковой панели.")
     elif base.empty:
@@ -521,24 +542,24 @@ with tab1:
     else:
         tab_dynamics.render(ctx)
 
-with tab2:
+with tab_project_view:
     tab_project.render(ctx)
 
-with tab3:
+with tab_rs_view:
     if sales is None:
         st.info("Для работы раздела загрузите файл продаж в боковой панели.")
     else:
         tab_rs.render(dict(ctx, **rs_filters))
 
-with tab4:
+with tab_etm_view:
     tab_etm.render(ctx)
 
-with tab5:
+with tab_partners_view:
     if sales is None:
         st.info("Для работы раздела загрузите файл продаж в боковой панели.")
     else:
         tab_partners.render(ctx)
 
-if tab6.open:
-    with tab6:
+if tab_test_view.open:
+    with tab_test_view:
         tab_test.render()

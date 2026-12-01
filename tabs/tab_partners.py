@@ -2,7 +2,7 @@ import streamlit as st
 
 
 def render(ctx):
-    st.title("Партнеры")
+    st.title("Партнеры — аналитика продаж")
     st.info("📌 Раздел в разработке. Данные будут добавлены позже.")
     st.markdown(
         """

@@ -60,8 +60,14 @@ class QuarterlyPlanTests(TestCase):
         sheet = wb['Планы РС']
         self.assertEqual([sheet.cell(1, c).value for c in range(1, 7)], WIDE_COLUMNS)
         self.assertTrue(sheet['H2'].value.startswith('=IF('))
-        self.assertEqual(sheet['A2'].value, None)
+        cities = [sheet.cell(row, 1).value for row in range(2, 14)]
+        self.assertEqual(cities, ['БРЯНСК', 'ИВАНОВО', 'КАЛУГА', 'КОСТРОМА',
+                                 'ОБНИНСК', 'ОРЕЛ', 'РЯЗАНЬ', 'СМОЛЕНСК',
+                                 'ТАМБОВ', 'ТВЕРЬ', 'ТУЛА', 'ЯРОСЛАВЛЬ'])
+        self.assertFalse(any('РОСТОВ' in city.upper() for city in cities))
+        self.assertTrue(all(sheet.cell(row, col).value is None
+                            for row in range(2, 14) for col in range(2, 7)))
         self.assertEqual(len(sheet.data_validations.dataValidation), 2)
         wb.close()
-        with self.assertRaisesRegex(ValueError, 'хотя бы одну строку'):
+        with self.assertRaisesRegex(ValueError, 'год, квартал и сумму'):
             parse_quarterly_plans(path.read_bytes())
