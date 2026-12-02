@@ -1,7 +1,7 @@
 {
   "name": "sales-dashboard-co",
   "private": true,
-  "version": "1.2.17",
+  "version": "1.3.1",
   "description": "Дашборд «Продажи ЦО» (Streamlit)",
   "scripts": {
     "dev": "node dev.js"

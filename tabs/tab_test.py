@@ -5,6 +5,7 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
+import dashboard_ui as ui
 import altair as alt
 import pydeck as pdk
 
@@ -18,12 +19,13 @@ EXAMPLE_GROUPS = {
 }
 
 
+@ui.report
 def render():
     st.title("Тест")
-    st.caption("Все примеры используют демонстрационные данные и не изменяют загруженные файлы.")
-    gallery, tables, indicators, filters, badges, kpi_cards, details = st.tabs([
+    ui.note("Все примеры используют демонстрационные данные и не изменяют загруженные файлы.")
+    gallery, tables, indicators, filters, badges, kpi_cards, details, sources = st.tabs([
         "Каталог визуализаций", "Таблицы", "Показатели", "Фильтры",
-        "Бейджи статуса", "Карточки KPI", "Раскрывающиеся блоки",
+        "Бейджи статуса", "Карточки KPI", "Раскрывающиеся блоки", "Исходные данные",
     ])
     with gallery:
         _render_gallery()
@@ -39,6 +41,8 @@ def render():
         _render_kpi_cards()
     with details:
         _render_details()
+    with sources:
+        ui.render_notes()
 
 
 def _render_gallery():
@@ -53,17 +57,17 @@ def _sample_data():
 
 
 def _render_badges():
-    st.subheader("Статусы с пояснениями")
+    ui.section("Статусы с пояснениями")
     columns = st.columns(4)
     columns[0].badge("Выполнено", color="green", icon=":material/check_circle:", help="План выполнен или превышен.")
     columns[1].badge("Внимание", color="orange", icon=":material/warning:", help="Показатель близок к плану, но ещё не достиг его.")
     columns[2].badge("Отставание", color="red", icon=":material/error:", help="Показатель ниже выбранного порога.")
     columns[3].badge("Нет данных", color="gray", icon=":material/help:", help="Недостаточно данных для оценки.")
-    st.caption("Цвета и пороги показаны только как пример оформления.")
+    ui.note("Цвета и пороги показаны только как пример оформления.")
 
 
 def _render_kpi_cards():
-    st.subheader("Карточки с подсказками и динамикой")
+    ui.section("Карточки с подсказками и динамикой")
     a, b, c = st.columns(3)
     a.metric("Продажи", "132 млн ₽", delta="+12 млн ₽", border=True, chart_data=[90, 100, 115, 120, 132], chart_type="line", help="Сумма продаж за выбранный период.")
     b.metric("Выполнение плана", "110%", delta="+10 п.п.", border=True, chart_data=[85, 92, 96, 104, 110], chart_type="bar", help="Факт, делённый на план, умноженный на 100%.")
@@ -71,8 +75,8 @@ def _render_kpi_cards():
 
 
 def _render_details():
-    st.subheader("Подробности по запросу")
-    st.caption("Основные сведения остаются видимыми; детали раскрываются по нажатию.")
+    ui.section("Подробности по запросу")
+    ui.note("Основные сведения остаются видимыми; детали раскрываются по нажатию.")
     st.metric("Факт по всем городам", "490", help="Сумма условных значений в таблице ниже.")
     with st.expander("Показать расчёт"):
         st.write("Факт складывается из значений по четырём городам. План используется для сравнения.")
@@ -85,8 +89,8 @@ def _render_tables():
     data = _sample_data().assign(**{"Выполнение, %": [110.0, 92.0, 115.0, 95.5],
                                     "Динамика": [[90, 100, 115, 132], [120, 125, 131, 138],
                                                  [75, 85, 95, 115], [80, 98, 100, 105]]})
-    st.subheader("Интерактивная таблица")
-    st.caption("Сортируйте столбцы и выбирайте строки.")
+    ui.section("Интерактивная таблица")
+    ui.note("Сортируйте столбцы и выбирайте строки.")
     selection = st.dataframe(data, hide_index=True, width="stretch", key="test_table_select",
                              on_select="rerun", selection_mode="multi-row",
                              column_config={"Город": st.column_config.TextColumn(pinned=True),
@@ -95,17 +99,17 @@ def _render_tables():
                              alt="Таблица с выбором строк, прогрессом и мини-графиками")
     st.caption(f"Выбрано строк: {len(selection.selection.rows)}")
 
-    st.subheader("Таблица с цветовым выделением")
+    ui.section("Таблица с цветовым выделением")
     comparison = _sample_data().assign(Отклонение=lambda df: df["Факт"] - df["План"])
     styled = comparison.style.map(lambda value: "color: #15803d" if value > 0 else ("color: #b91c1c" if value < 0 else ""), subset=["Отклонение"])
     st.dataframe(styled, hide_index=True, width="stretch", alt="Таблица с цветовым выделением отклонений")
 
-    st.subheader("Сводная таблица")
+    ui.section("Сводная таблица")
     summary = _sample_data().groupby("Группа", as_index=False)[["План", "Факт"]].sum()
     st.dataframe(summary, hide_index=True, width="stretch", alt="Сводные значения по группам")
 
-    st.subheader("Редактируемая таблица")
-    st.caption("Измените значения в таблице; результат и скачиваемый CSV обновятся.")
+    ui.section("Редактируемая таблица")
+    ui.note("Измените значения в таблице; результат и скачиваемый CSV обновятся.")
     edited = st.data_editor(_sample_data(), hide_index=True, key="test_table_editor", width="stretch",
                             column_config={"План": st.column_config.NumberColumn(min_value=0, step=1),
                                            "Факт": st.column_config.NumberColumn(min_value=0, step=1)},
@@ -116,7 +120,7 @@ def _render_tables():
 
 
 def _render_indicators():
-    st.subheader("Показатели и сравнение")
+    ui.section("Показатели и сравнение")
     data = _sample_data()
     plan, fact = data["План"].sum(), data["Факт"].sum()
     a, b, c = st.columns(3)
@@ -125,20 +129,20 @@ def _render_indicators():
     c.metric("Выполнение", f"{fact / plan * 100:.1f}%")
     st.progress(min(fact / plan, 1.0), text=f"Выполнение плана: {fact / plan * 100:.1f}%")
 
-    st.subheader("Цвет и направление изменения")
+    ui.section("Цвет и направление изменения")
     a, b, c = st.columns(3)
     a.metric("Рост продаж", "132", delta="+12", border=True, help="Рост показателя выделен зелёным.")
     b.metric("Снижение расходов", "85", delta="−15", delta_color="inverse", border=True,
              help="Для расходов снижение может быть положительным результатом.")
     c.metric("Без оценки", "105", delta="+5", delta_color="off", border=True)
 
-    st.subheader("Мини-графики в показателях")
+    ui.section("Мини-графики в показателях")
     a, b, c = st.columns(3)
     a.metric("Линия", "132", delta="+12", chart_data=[90, 100, 115, 120, 132], chart_type="line", border=True)
     b.metric("Столбцы", "138", delta="+8", chart_data=[110, 120, 115, 130, 138], chart_type="bar", border=True)
     c.metric("Область", "115", delta="+5", chart_data=[70, 80, 95, 110, 115], chart_type="area", border=True)
 
-    st.subheader("Сообщения о состоянии")
+    ui.section("Сообщения о состоянии")
     st.success("План выполнен")
     st.warning("Показатель требует внимания")
     st.error("План не выполнен")
@@ -146,7 +150,7 @@ def _render_indicators():
 
 
 def _render_filters():
-    st.subheader("Фильтрация таблицы")
+    ui.section("Фильтрация таблицы")
     data = _sample_data()
     groups = st.multiselect("Группа", sorted(data["Группа"].unique()), default=sorted(data["Группа"].unique()), key="test_filter_groups")
     minimum = st.slider("Минимальный факт", 0, 150, 0, key="test_filter_minimum")
@@ -154,7 +158,7 @@ def _render_filters():
     st.caption(f"Найдено строк: {len(selected)}")
     st.dataframe(selected, hide_index=True, width="stretch", alt="Отфильтрованные демонстрационные данные")
 
-    st.subheader("Дополнительные способы выбора")
+    ui.section("Дополнительные способы выбора")
     query = st.text_input("Поиск города", key="test_filter_search", placeholder="Например, Тверь")
     city = st.selectbox("Один город", ["Все"] + data["Город"].tolist(), key="test_filter_city")
     fact_range = st.slider("Диапазон факта", 0, 150, (0, 150), key="test_filter_range")
@@ -167,12 +171,12 @@ def _render_filters():
         result = result[result["Факт"] >= result["План"]]
     st.dataframe(result, hide_index=True, width="stretch", alt="Данные после дополнительных фильтров")
 
-    st.subheader("Другие элементы выбора")
+    ui.section("Другие элементы выбора")
     st.radio("Режим сравнения", ["Месяц", "Квартал", "Год"], horizontal=True, key="test_filter_radio")
     st.select_slider("Период по кварталам", ["I", "II", "III", "IV"], value=("I", "IV"), key="test_filter_quarters")
     st.date_input("Интервал дат", value=(date(2026, 1, 1), date(2026, 10, 31)), key="test_filter_dates")
     st.toggle("Показывать план", value=True, key="test_filter_toggle")
-    st.caption("Эти элементы показывают варианты ввода и не влияют на таблицы выше.")
+    ui.note("Эти элементы показывают варианты ввода и не влияют на таблицы выше.")
 
 
 def _render_example(choices, key):
@@ -189,7 +193,7 @@ def _render_example(choices, key):
     elif choice == "Точечный":
         st.scatter_chart(categories, x="План", y="Значение", color="Категория", alt="Пример точечного графика")
     elif choice == "Карта":
-        st.caption("Для подложки карты браузеру может потребоваться подключение к интернету.")
+        ui.note("Для подложки карты браузеру может потребоваться подключение к интернету.")
         st.map(pd.DataFrame({"lat": [55.75, 56.86, 57.63], "lon": [37.62, 35.92, 39.89]}), zoom=5, alt="Пример карты")
     elif choice == "Altair":
         chart = alt.Chart(categories).mark_bar().encode(x="Категория:N", y="Значение:Q", color="Категория:N", tooltip=["Категория", "Значение"])
@@ -199,7 +203,7 @@ def _render_example(choices, key):
     elif choice == "ECharts":
         st.echarts_chart({"xAxis": {"type": "category", "data": months}, "yAxis": {"type": "value"}, "series": [{"type": "line", "data": frame["Продажи"].tolist()}]}, height=400, alt="Пример ECharts")
     elif choice == "PyDeck":
-        st.caption("Для подложки карты браузеру может потребоваться подключение к интернету.")
+        ui.note("Для подложки карты браузеру может потребоваться подключение к интернету.")
         points = pd.DataFrame({"lat": [55.75, 56.86, 57.63], "lon": [37.62, 35.92, 39.89]})
         deck = pdk.Deck(layers=[pdk.Layer("ScatterplotLayer", points, get_position="[lon, lat]", get_radius=12000, get_fill_color=[79, 70, 229, 180])], initial_view_state=pdk.ViewState(latitude=56.5, longitude=37.5, zoom=5))
         st.pydeck_chart(deck, alt="Пример карты PyDeck")

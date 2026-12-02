@@ -1,4 +1,5 @@
 import streamlit as st
+import dashboard_ui as ui
 import pandas as pd
 import plotly.graph_objects as go
 from io import BytesIO
@@ -98,21 +99,21 @@ def _render_city_cards(ctx):
 
             badge = "🟢" if (yoy is not None and yoy >= 0) else "🔴"
             with col, st.container(border=True):
-                st.subheader(f"{badge} {city}")
-                st.metric(
+                ui.section(city, card=True)
+                ui.metric(
                     f"Продажи {curr_year}, руб",
-                    fmt_rub(curr),
-                    delta=(f"{yoy:+.1f}% vs {base_year}" if yoy is not None
+                    curr, kind="money", good=ui.positive(yoy),
+                    detail=(f"{yoy:+.1f}% vs {base_year}" if yoy is not None
                            else "нет базы для YoY"),
                 )
-                st.caption(f"Доля в продажах {curr_year}: {share:.1f}%")
+                st.markdown(f"Доля в продажах {curr_year}: **{share:.1f}%**")
                 if lm_yoy is not None:
-                    st.caption(
+                    st.markdown(
                         f"{MONTH_NAMES[last_month - 1]} {curr_year}: "
                         f"{lm_yoy:+.1f}% к тому же месяцу {base_year}"
                     )
                 if city in top_dist.index:
-                    st.caption(f"Топ дистрибьютор: {top_dist[city]}")
+                    st.markdown(f"Топ дистрибьютор: **{top_dist[city]}**")
 
 
 def _render_overview(ctx):
@@ -134,25 +135,26 @@ def _render_overview(ctx):
     yoy_pct = (sales_curr / sales_base * 100 - 100) if sales_base else None
     exec_curr = (sales_curr / plan_curr * 100) if plan_curr else None
 
-    st.caption(
+    ui.note(
         f"Сравнение: {base_year} vs {curr_year} · "
         f"сопоставимые месяцы: {', '.join(map(str, common_months)) if common_months else '—'}"
     )
 
     # ---------- KPI ----------
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric(f"Продажи {curr_year}, руб", fmt_rub(sales_curr),
-              delta=f"{sales_curr - sales_base:+,.0f} vs {base_year}".replace(",", " "))
-    c2.metric(f"Продажи {base_year}, руб", fmt_rub(sales_base))
-    c3.metric("YoY, %", f"{yoy_pct:+.1f}%" if yoy_pct is not None else "—",
-              delta=(f"{sales_curr - sales_base:+,.0f} руб".replace(",", " ")
-                     if sales_base else None))
-    c4.metric(f"Выполнение плана {curr_year}",
-              f"{exec_curr:.1f}%" if exec_curr is not None else "—",
-              delta=(f"план {fmt_rub(plan_curr)}" if plan_curr else None))
+    with c1:
+        ui.metric(f"Продажи {curr_year}", sales_curr, kind="money", good=ui.positive(yoy_pct),
+                  detail=f"{ui.money(sales_curr - sales_base)} к {base_year}")
+    with c2:
+        ui.metric(f"Продажи {base_year}", sales_base, kind="money")
+    with c3:
+        ui.metric("YoY", yoy_pct, kind="percent", good=ui.positive(yoy_pct))
+    with c4:
+        ui.metric(f"Выполнение плана {curr_year}", exec_curr, kind="percent",
+                  good=ui.meets_plan(sales_curr, plan_curr), detail=f"План: {ui.money(plan_curr)}")
 
     # ---------- план vs факт по кварталам ----------
-    st.subheader(f"План vs факт по кварталам — {curr_year}")
+    ui.section(f"План vs факт по кварталам — {curr_year}")
 
     fact_q = (curr_df.groupby("Квартал", as_index=False)["Сумма_без_НДС"].sum()
               .rename(columns={"Сумма_без_НДС": "Факт"}))
@@ -176,7 +178,7 @@ def _render_overview(ctx):
         figq.add_trace(go.Bar(x=[f"Q{int(q)}" for q in q_tbl["Квартал"]],
                               y=q_tbl["План"], name="План", marker_color=COLOR_PLAN))
         figq.update_layout(barmode="group", yaxis_title="Сумма без НДС, руб")
-        st.plotly_chart(figq, width="stretch")
+        ui.chart(figq, width="stretch")
     with colQ2:
         q_display = q_tbl.copy()
         q_display["Квартал"] = q_display["Квартал"].apply(lambda q: f"Q{int(q)}")
@@ -192,7 +194,7 @@ def _render_overview(ctx):
         )
 
     # ---------- динамика по месяцам ----------
-    st.subheader(f"Динамика по месяцам: {base_year} vs {curr_year}")
+    ui.section(f"Динамика по месяцам: {base_year} vs {curr_year}")
 
     def monthly(df, year_):
         g = (df[df["Год"] == year_]
@@ -215,10 +217,10 @@ def _render_overview(ctx):
                                  name=str(curr_year), line=dict(color=COLOR_CURR, dash="solid")))
     fig.update_layout(xaxis_title="Месяц", yaxis_title="Сумма без НДС, руб",
                       hovermode="x unified", legend_title="Год")
-    st.plotly_chart(fig, width="stretch")
+    ui.chart(fig, width="stretch")
 
     # ---------- YoY по месяцам ----------
-    st.subheader("YoY по месяцам")
+    ui.section("YoY по месяцам")
 
     yoy_tbl = (
         m_base[["Месяц", "Сумма"]].rename(columns={"Сумма": f"{base_year}"})
@@ -253,10 +255,10 @@ def _render_overview(ctx):
                                     text=[f"{v:+.1f}%" for v in yoy_plot["Δ, %"]],
                                     textposition="outside"))
             fig2.update_layout(yaxis_title="YoY, %", xaxis_title="Месяц")
-            st.plotly_chart(fig2, width="stretch")
+            ui.chart(fig2, width="stretch")
 
     # ---------- продажи по городам ----------
-    st.subheader(f"Продажи по городам: {base_year} vs {curr_year}")
+    ui.section(f"Продажи по городам: {base_year} vs {curr_year}")
 
     city_base = (base[base["Год"] == base_year]
                  .groupby("Город", as_index=False)["Сумма_без_НДС"].sum()
@@ -276,7 +278,7 @@ def _render_overview(ctx):
     fig3.add_trace(go.Bar(x=city_cmp["Город"], y=city_cmp[f"{curr_year}"],
                           name=str(curr_year), marker_color=COLOR_CURR))
     fig3.update_layout(barmode="group", yaxis_title="Сумма без НДС, руб")
-    st.plotly_chart(fig3, width="stretch")
+    ui.chart(fig3, width="stretch")
     st.dataframe(
         city_cmp.style
         .format({
@@ -288,7 +290,7 @@ def _render_overview(ctx):
     )
 
     # ---------- структура по материалам ----------
-    st.subheader(f"Структура по материалам: {base_year} vs {curr_year}")
+    ui.section(f"Структура по материалам: {base_year} vs {curr_year}")
 
     mat_base = (base[base["Год"] == base_year]
                 .groupby("Материал", as_index=False)["Сумма_без_НДС"].sum()
@@ -324,7 +326,7 @@ def _render_overview(ctx):
             yaxis_title="",
             height=600,
         )
-        st.plotly_chart(fig4, width="stretch")
+        ui.chart(fig4, width="stretch")
     with colMat2:
         st.dataframe(
             mat_cmp.style
@@ -340,8 +342,8 @@ def _render_overview(ctx):
 
 def _render_plans(ctx):
     plans = ctx["plans"]
-    st.subheader("✏️ Общий план по кварталам — редактирование")
-    st.caption("Формат: Год | Квартал | План без НДС. План общий, "
+    ui.section("✏️ Общий план по кварталам — редактирование")
+    ui.note("Формат: Год | Квартал | План без НДС. План общий, "
                "не привязан к дистрибьюторам. "
                "Хранится в памяти сессии и не записывается на диск.")
 
@@ -537,7 +539,7 @@ def _render_summary(ctx):
     summary = pd.DataFrame(rows)
 
     months_label = ", ".join(MONTH_NAMES[m - 1] for m in common_months)
-    st.caption(
+    ui.note(
         f"Иерархия: Дистрибьютор → Город. Год: {base_year} vs {curr_year} · "
         f"сопоставимые месяцы: {months_label}. "
         f"Последний месяц сравнения: {last_month_label}. "
@@ -552,20 +554,21 @@ def _render_summary(ctx):
     ]
 
     # ---------- стилизация ----------
-    COLOR_TEXT = "#1a1a1a"
-    COLOR_TEXT_MUTED = "#444444"
-    COLOR_BG_DIST = "#e8eef5"
-    COLOR_BG_TOTAL = "#d4dde8"
-    COLOR_BG_ROW = "#ffffff"
-    COLOR_UP = "#1b7f3b"
-    COLOR_DOWN = "#c0392b"
+    dark = st.context.theme.type == "dark"
+    COLOR_TEXT = "#FAFAFA" if dark else "#1a1a1a"
+    COLOR_TEXT_MUTED = "#CBD5E1" if dark else "#444444"
+    COLOR_BG_DIST = "#243247" if dark else "#e8eef5"
+    COLOR_BG_TOTAL = "#30415B" if dark else "#d4dde8"
+    COLOR_BG_ROW = "#0E1117" if dark else "#ffffff"
+    COLOR_UP = "#6BD4A5" if dark else "#087F5B"
+    COLOR_DOWN = "#FF858D" if dark else "#A92735"
 
     # Правая (месячная) часть: та же иерархия строк, что и слева,
     # но в чуть более холодном голубом оттенке.
     COLOR_MONTH_HEADER = "#2e6b8f"
-    COLOR_BG_DIST_M = "#dce9f4"
-    COLOR_BG_TOTAL_M = "#c9dcea"
-    COLOR_BG_ROW_M = "#f3f8fb"
+    COLOR_BG_DIST_M = "#263B50" if dark else "#dce9f4"
+    COLOR_BG_TOTAL_M = "#344C63" if dark else "#c9dcea"
+    COLOR_BG_ROW_M = "#172332" if dark else "#f3f8fb"
 
     month_cols = {
         col_m_base, col_m_curr,
@@ -691,15 +694,16 @@ def _render_summary(ctx):
     )
 
 
+@ui.report
 def render(ctx):
     st.title("Динамика продаж")
-    overview_tab, summary_tab, cities_tab, plans_tab = st.tabs(
-        ["Обзор", "Сводная таблица", "🏙 Города", "Планы"]
+    overview_tab, summary_tab, cities_tab, plans_tab, sources_tab = st.tabs(
+        ["Обзор", "Сводная таблица", "🏙 Города", "Планы", "Исходные данные"]
     )
     with overview_tab:
         _render_overview(ctx)
     with summary_tab:
-        st.subheader("Сводная таблица отгрузок")
+        ui.section("Сводная таблица отгрузок")
         if ctx["base"].empty:
             st.info("По выбранным фильтрам продаж нет данных.")
         else:
@@ -711,3 +715,6 @@ def render(ctx):
             _render_city_cards(ctx)
     with plans_tab:
         _render_plans(ctx)
+
+    with sources_tab:
+        ui.render_notes()

@@ -4,6 +4,7 @@ from pathlib import Path
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+import dashboard_ui as ui
 from tabs.tab_dynamics import MONTH_NAMES, fmt_rub, _common_months
 from tabs.tab_etm import _display_df, _pct, _status, _city_zone
 from rs_plans import COLUMNS, parse_quarterly_plans, quarterly_to_monthly
@@ -67,7 +68,7 @@ def sidebar_filters(sales, expanded=False):
         base_year = st.selectbox("Базовый год РС", years, key="rs_sidebar_base_year")
         curr_year = st.selectbox("Отчётный год РС", years, key="rs_sidebar_curr_year")
         if base_year == curr_year:
-            st.caption("Для сравнения год к году выберите разные годы.")
+            ui.note("Для сравнения год к году выберите разные годы.")
         available = _common_months(source, base_year, curr_year)
         months = []
         if available:
@@ -172,7 +173,7 @@ def _contribution(frame, label, base_total, base_year, curr_year, key):
                       height=height)
     chart_column, table_column = st.columns(2)
     with chart_column:
-        st.plotly_chart(fig, width="stretch", height=height, key=key, alt=f"Вклад {label} в изменение продаж")
+        ui.chart(fig, width="stretch", height=height, key=key, alt=f"Вклад {label} в изменение продаж")
     with table_column:
         _table(data.reset_index(), base_year, curr_year, height=height)
 
@@ -222,6 +223,7 @@ def _prepare(ctx):
     return period, months, offices, materials, monthly, plan, selected_plan, heatmap
 
 
+@ui.report
 def render(ctx):
     st.title("Русский Свет — аналитика продаж")
     prepared = _prepare(ctx)
@@ -230,29 +232,35 @@ def render(ctx):
         return
     period, months, offices, materials, monthly, plan, selected_plan, heatmap = prepared
     base_year, curr_year = ctx["base_year"], ctx["curr_year"]
-#   st.caption("Офисы представлены городами из выгрузки. Сопоставимые месяцы: " + ", ".join(MONTH_NAMES[m - 1] for m in months))
-#   st.caption("Квартальный план загружается на вкладке «План». У каждого квартала своя сумма, которая делится на его три месяца. Фильтр материалов изменяет факт, но не план филиала.")
-    overview_tab, dynamics_tab, offices_tab, plan_tab = st.tabs(["📊 Обзор", "📈 Динамика", "🏙 По Офисам", "🎯 План"])
+#   ui.note("Офисы представлены городами из выгрузки. Сопоставимые месяцы: " + ", ".join(MONTH_NAMES[m - 1] for m in months))
+#   ui.note("Квартальный план загружается на вкладке «План». У каждого квартала своя сумма, которая делится на его три месяца. Фильтр материалов изменяет факт, но не план филиала.")
+    overview_tab, dynamics_tab, offices_tab, plan_tab, sources_tab = st.tabs(["📊 Обзор", "📈 Динамика", "🏙 По Офисам", "🎯 План", "Исходные данные"])
     actual, previous, target = monthly[FACT].sum(), monthly[PREV].sum(), monthly[PLAN].sum()
     execution, yoy = _pct(actual, target), _pct(actual - previous, previous)
     ranking = offices.sort_values(["Выполнение, %", FACT], ascending=[True, False], na_position="last")
     with overview_tab:
-        st.subheader("Ключевые показатели")
+        ui.section("Ключевые показатели")
         cols = st.columns(5)
-        cols[0].metric(f"Факт {curr_year}", fmt_rub(actual), delta=f"{yoy:+.1f}% к {base_year}" if yoy is not None else "нет базы для YoY")
-        cols[1].metric(f"План {curr_year}", fmt_rub(target))
-        cols[2].metric("Выполнение плана", f"{execution:.1f}%" if execution is not None else "—")
-        cols[3].metric("Отклонение от плана", fmt_rub(actual - target))
-        cols[4].metric(f"Факт {base_year}", fmt_rub(previous))
-        st.subheader("Динамика по месяцам")
-        st.plotly_chart(_series_chart(monthly, base_year, curr_year), width="stretch", key="rs_overview_monthly", alt="Факт двух лет и месячный план Русского Света")
-        st.subheader(f"Вклад в изменение продаж: {base_year} → {curr_year}")
-        st.caption("Изменение — разница факта двух лет. Вклад в общий YoY — эта разница, делённая на общий факт базового года, в процентных пунктах.")
+        with cols[0]:
+            ui.metric(f"Факт {curr_year}", actual, kind="money", good=ui.meets_plan(actual, target),
+                      detail=f"{yoy:+.1f}% к {base_year}" if yoy is not None else "нет базы для YoY")
+        with cols[1]:
+            ui.metric(f"План {curr_year}", target, kind="money")
+        with cols[2]:
+            ui.metric("Выполнение плана", execution, kind="percent", good=ui.meets_plan(actual, target))
+        with cols[3]:
+            ui.metric("Отклонение от плана", actual - target, kind="money", good=ui.meets_plan(actual, target))
+        with cols[4]:
+            ui.metric(f"Факт {base_year}", previous, kind="money")
+        ui.section("Динамика по месяцам")
+        ui.chart(_series_chart(monthly, base_year, curr_year), width="stretch", key="rs_overview_monthly", alt="Факт двух лет и месячный план Русского Света")
+        ui.section(f"Вклад в изменение продаж: {base_year} → {curr_year}")
+        ui.note("Изменение — разница факта двух лет. Вклад в общий YoY — эта разница, делённая на общий факт базового года, в процентных пунктах.")
         st.markdown("### По офисам")
         _contribution(offices, "Город", previous, base_year, curr_year, "rs_contribution_offices")
         st.markdown("### По материалам")
         _contribution(materials, "Материал", previous, base_year, curr_year, "rs_contribution_materials")
-        st.subheader("Сравнение офисов")
+        ui.section("Сравнение офисов")
         left, right = st.columns(2)
         with left:
             _table(ranking.reset_index(), base_year, curr_year)
@@ -260,13 +268,14 @@ def render(ctx):
             fig = go.Figure(go.Bar(x=offices.index, y=offices["Выполнение, %"], marker_color=COLORS[1]))
             fig.add_hline(y=100, line_dash="dash", annotation_text="План 100%")
             fig.update_layout(yaxis_title="Выполнение плана, %", xaxis_title="Офис")
-            st.plotly_chart(fig, width="stretch", key="rs_office_comparison", alt="Выполнение плана по офисам")
+            ui.chart(fig, width="stretch", key="rs_office_comparison", alt="Выполнение плана по офисам")
         valid = offices.dropna(subset=["Выполнение, %"]).sort_values("Выполнение, %")
         left, right = st.columns(2)
         for col, title, position in ((left, "Лучший офис по выполнению", -1), (right, "Офис с наибольшим отставанием", 0)):
             value = f"{valid.index[position]} · {valid.iloc[position]['Выполнение, %']:.1f}%" if not valid.empty else "—"
-            col.metric(title, value)
-        st.subheader("Рейтинг офисов — зоны внимания вверху")
+            with col:
+                ui.metric(title, value)
+        ui.section("Рейтинг офисов — зоны внимания вверху")
         _table(ranking.reset_index(), base_year, curr_year)
     with dynamics_tab:
         for title, key, cumulative, bars in (
@@ -274,25 +283,25 @@ def render(ctx):
             ("Накопительный итог за выбранный период", "cumulative", True, False),
             (f"Факт и план {curr_year} по месяцам", "plan", False, True),
         ):
-            st.subheader(title)
-            st.plotly_chart(_series_chart(monthly, base_year, curr_year, cumulative, bars), width="stretch", key=f"rs_{key}", alt=title)
+            ui.section(title)
+            ui.chart(_series_chart(monthly, base_year, curr_year, cumulative, bars), width="stretch", key=f"rs_{key}", alt=title)
         _table(monthly.reset_index(), base_year, curr_year)
-        st.subheader("Выполнение плана по месяцам, %")
+        ui.section("Выполнение плана по месяцам, %")
         fig = go.Figure(go.Bar(x=monthly.index, y=monthly["Выполнение, %"], marker_color=COLORS[1], text=monthly["Выполнение, %"], texttemplate="%{text:.1f}%"))
         fig.add_hline(y=100, line_dash="dash", annotation_text="План 100%")
         fig.update_layout(yaxis_title="Выполнение плана, %", xaxis_title="Месяц")
-        st.plotly_chart(fig, width="stretch", key="rs_execution", alt="Выполнение плана Русского Света по месяцам")
-        st.subheader("Выполнение плана: офис × месяц")
+        ui.chart(fig, width="stretch", key="rs_execution", alt="Выполнение плана Русского Света по месяцам")
+        ui.section("Выполнение плана: офис × месяц")
         fig = go.Figure(go.Heatmap(z=heatmap.to_numpy(dtype=float, na_value=float("nan")), x=heatmap.columns.tolist(), y=heatmap.index.tolist(), zmin=0, zmax=200, zmid=100,
                                   colorscale=[[0, "#d73027"], [.5, "#ffffbf"], [1, "#1a9850"]], colorbar=dict(title="Выполнение, %"), texttemplate="%{z:.1f}%", hoverongaps=False,
                                   hovertemplate="%{y}<br>%{x}<br>Выполнение: %{z:.1f}%<extra></extra>"))
         fig.update_layout(height=max(320, 32 * len(heatmap) + 140), xaxis_title="Месяц", yaxis_title="Офис", yaxis_autorange="reversed", plot_bgcolor="#eeeeee")
-        st.plotly_chart(fig, width="stretch", key="rs_heatmap", alt="Месячное выполнение плана по офисам Русского Света")
-        st.caption("При нулевом плане процент не рассчитывается. Цветовая шкала: 0–200%; значения выше 200% показаны насыщенным зелёным.")
+        ui.chart(fig, width="stretch", key="rs_heatmap", alt="Месячное выполнение плана по офисам Русского Света")
+        ui.note("При нулевом плане процент не рассчитывается. Цветовая шкала: 0–200%; значения выше 200% показаны насыщенным зелёным.")
     with offices_tab:
-        st.caption("План задан по офисам; план по материалам не распределён.")
+        ui.note("План задан по офисам; план по материалам не распределён.")
         for city in offices.sort_values(FACT, ascending=False).index:
-            st.subheader(city)
+            ui.section(city, card=True)
             city_period = period.loc[period["Город"] == city]
             city_monthly = _summary(city_period, "Месяц", base_year, curr_year).reindex(months, fill_value=0)
             city_monthly.index = [MONTH_NAMES[m - 1] for m in months]
@@ -300,25 +309,25 @@ def render(ctx):
             left, right = st.columns(2)
             with left:
                 st.markdown(f"### Динамика по месяцам: {base_year} vs {curr_year}")
-                st.plotly_chart(_series_chart(city_monthly, base_year, curr_year), width="stretch", key=f"rs_office_monthly_{city}", alt=f"Динамика факта и плана: {city}")
+                ui.chart(_series_chart(city_monthly, base_year, curr_year), width="stretch", key=f"rs_office_monthly_{city}", alt=f"Динамика факта и плана: {city}")
             with right:
                 st.markdown(f"### Материалы по офису (ТОП-10): {base_year} vs {curr_year}")
-                st.caption("ТОП-10 по сумме факта двух лет за сопоставимые месяцы.")
+                ui.note("ТОП-10 по сумме факта двух лет за сопоставимые месяцы.")
                 top = _summary(city_period, "Материал", base_year, curr_year)
                 top = top.assign(_total=top[PREV] + top[FACT]).nlargest(10, "_total").sort_values(FACT)
                 fig = go.Figure()
                 for field, year, color in ((PREV, base_year, COLORS[0]), (FACT, curr_year, COLORS[1])):
                     fig.add_trace(go.Bar(x=top[field], y=top.index, orientation="h", name=str(year), marker_color=color))
                 fig.update_layout(barmode="group", height=420, xaxis_title="Сумма без НДС, руб.", yaxis_title="")
-                st.plotly_chart(fig, width="stretch", key=f"rs_office_top_{city}", alt=f"ТОП-10 материалов: {city}")
+                ui.chart(fig, width="stretch", key=f"rs_office_top_{city}", alt=f"ТОП-10 материалов: {city}")
     with plan_tab:
-        st.subheader(f"Квартальный план по филиалам — {curr_year}")
-        st.caption("Первые два месяца получают по 1/3 квартального плана с округлением до копеек; третий — остаток. Например, 100 руб. = 33,33 + 33,33 + 33,34 руб.")
+        ui.section(f"Квартальный план по филиалам — {curr_year}")
+        ui.note("Первые два месяца получают по 1/3 квартального плана с округлением до копеек; третий — остаток. Например, 100 руб. = 33,33 + 33,33 + 33,34 руб.")
         if TEMPLATE_PATH.exists():
             st.download_button("Скачать Excel-шаблон квартальных планов", data=TEMPLATE_PATH.read_bytes(),
                                file_name="rs_quarterly_plan_template.xlsx", key="rs_plan_template",
                                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-        st.caption("Файл заменяет планы указанных годов целиком. Неуказанные филиалы и кварталы этих годов получают нулевой план. Названия филиалов должны совпадать с городами в выгрузке продаж.")
+        ui.note("Файл заменяет планы указанных годов целиком. Неуказанные филиалы и кварталы этих годов получают нулевой план. Названия филиалов должны совпадать с городами в выгрузке продаж.")
         source = ctx.get("sales", ctx["base"])
         cities = sorted(source.loc[
             source["Дистрибьютор"].astype(str).str.strip().str.casefold() == RS_NAME,
@@ -344,8 +353,11 @@ def render(ctx):
                 st.rerun()
             except ValueError as exc:
                 st.error(f"План не сохранён: {exc}")
-        st.subheader("Расчётное распределение по месяцам")
+        ui.section("Расчётное распределение по месяцам")
         st.dataframe(plan, width="stretch", alt="Месячный план, рассчитанный из квартального")
-        st.caption("Планы хранятся только в памяти сессии. Для сравнения с фактом используются сопоставимые месяцы выбранных лет.")
-        st.subheader("Выполнение плана по филиалам")
+        ui.note("Планы хранятся только в памяти сессии. Для сравнения с фактом используются сопоставимые месяцы выбранных лет.")
+        ui.section("Выполнение плана по филиалам")
         _table(ranking.reset_index(), base_year, curr_year)
+
+    with sources_tab:
+        ui.render_notes()

@@ -1,3 +1,4 @@
+from ui_assertions import metric_value
 from pathlib import Path
 from unittest import TestCase
 
@@ -32,7 +33,7 @@ class EtmGeographyTests(TestCase):
 
     def fact(self, app):
         etm = next(t for t in app.tabs if t.label == '🟧 ЭТМ')
-        return next(m.value for m in etm.metric if m.label == 'Факт 2026')
+        return metric_value(etm, 'Факт 2026')
 
     def test_remove_and_restore_south_updates_all_dependent_filters(self):
         app = AppTest.from_string(SOURCE, default_timeout=30).run()

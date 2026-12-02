@@ -7,6 +7,7 @@ import re
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+import dashboard_ui as ui
 from numeric_validation import numeric_values
 from project_analytics import prepare_projects, metrics, compare_periods, distributor_comparison, latest_year_rows
 
@@ -91,7 +92,7 @@ def _percent(value: float) -> str:
 
 def _show_chart(chart: go.Figure, key: str, alt: str):
     """Колёсико над графиком оставляем для прокрутки страницы."""
-    st.plotly_chart(chart, width="stretch", key=key, alt=alt,
+    ui.chart(chart, width="stretch", key=key, alt=alt,
                     config={"scrollZoom": False})
 
 
@@ -115,8 +116,10 @@ def _summary_chart(data: pd.DataFrame, key: str, alt: str, *,
     _show_chart(chart, key, alt)
 
 
+@ui.report
 def render(ctx: dict | None = None):
-    overview, dynamics, distributors = st.tabs(["Обзор", "Динамика", "Дистрибьюторы"])
+    st.title("Проектное взаимодействие")
+    overview, dynamics, distributors, sources = st.tabs(["Обзор", "Динамика", "Дистрибьюторы", "Исходные данные"])
     with overview:
         _render_comparison_summary(ctx or {})
         _render_overview(ctx)
@@ -124,6 +127,8 @@ def render(ctx: dict | None = None):
         _render_dynamics(ctx or {})
     with distributors:
         _render_dimension(ctx or {}, ["Дистрибьютор", "Город"], "Дистрибьюторы и филиалы")
+    with sources:
+        ui.render_notes()
 
 
 def _period_frames(ctx):
@@ -144,19 +149,20 @@ def _render_comparison_summary(ctx):
     if year is None or current_rows.empty:
         return
     current = metrics(current_rows)
-    st.subheader(f"Показатели за {year} год")
+    ui.section(f"Показатели за {year} год")
     cols = st.columns(4)
     for i, (name, value) in enumerate(current.items()):
-        text = "н/д" if value is None else f"{value:,.1f}".replace(",", " ")
-        cols[i % 4].metric(name, text)
+        kind = "money" if "руб." in name else "percent" if "%" in name else "number"
+        with cols[i % 4]:
+            ui.metric(name.replace(", руб.", "").replace(", %", ""), value, kind=kind)
     missing = int(current_rows["ID проекта"].isna().sum())
     if missing:
         st.warning(f"Строк без идентификатора проекта: {missing}. Они включены в суммы и число предложений, но не в число проектов.")
-    st.caption("Заказы показаны по дате создания предложения; это не дата оформления заказа.")
+    ui.note("Заказы показаны по дате создания предложения; это не дата оформления заказа.")
 
 
 def _render_dimension(ctx, fields, title):
-    st.subheader(title)
+    ui.section(title)
     periods = _period_frames(ctx)
     if periods is None:
         st.info("Загрузите проектные выгрузки и выберите интервалы сравнения.")
@@ -174,7 +180,7 @@ def _render_dimension(ctx, fields, title):
         st.info("По выбранным фильтрам данных нет.")
         return
     st.dataframe(result, hide_index=True, width="stretch")
-    st.caption("Данные соответствуют выбранным периодам сравнения.")
+    ui.note("Данные соответствуют выбранным периодам сравнения.")
     order_column = "Сумма заказов, руб. (Текущий период)"
     top = result.sort_values(order_column, ascending=False).head(15).copy()
     top["Разрез"] = top[fields].fillna("(не указано)").astype(str).agg(" / ".join, axis=1)
@@ -197,7 +203,7 @@ def _render_dynamics(ctx):
     if data.empty:
         st.info("По выбранным фильтрам и периодам предложений нет.")
         return
-    st.caption(f"Периоды по дате создания предложений: {base[0]:%d.%m.%Y}–{base[1]:%d.%m.%Y} и {current[0]:%d.%m.%Y}–{current[1]:%d.%m.%Y}.")
+    ui.note(f"Периоды по дате создания предложений: {base[0]:%d.%m.%Y}–{base[1]:%d.%m.%Y} и {current[0]:%d.%m.%Y}–{current[1]:%d.%m.%Y}.")
     if (base[0].month, base[0].day, base[1].month, base[1].day) != (current[0].month, current[0].day, current[1].month, current[1].day):
         st.warning("Выбранные календарные интервалы различаются; сравнение может быть несопоставимым.")
     labels = [f"{p[0]:%d.%m.%Y}–{p[1]:%d.%m.%Y}" for p in (base, current)]
@@ -215,7 +221,7 @@ def _render_dynamics(ctx):
     money_chart.update_layout(title="Суммы предложений и заказов по дистрибьюторам", barmode="group", xaxis_title="Дистрибьютор", yaxis_title="Сумма без НДС, ₽", height=height, margin=dict(l=10, r=20, t=60, b=40))
     money_chart.update_xaxes(automargin=True, tickangle=-45)
     _show_chart(money_chart, "project_dynamics_amount", "Суммы предложений и заказов по дистрибьюторам")
-    st.caption("Предложения — стоимость для дистрибьютора без НДС. Заказы отнесены к дате создания предложения, а не к дате заказа.")
+    ui.note("Предложения — стоимость для дистрибьютора без НДС. Заказы отнесены к дате создания предложения, а не к дате заказа.")
     if any(part.empty for part in periods):
         st.warning("В одном из выбранных интервалов нет записей. Проверьте выгрузки и фильтры.")
 
@@ -225,7 +231,6 @@ def _render_overview(ctx: dict | None = None):
     ctx = ctx or {}
     df = ctx.get("project_df")
     if df is None or df.empty:
-        st.title("🤝 Проектное взаимодействие")
         st.info("Загрузите выгрузку проектного взаимодействия (.xlsx) в боковой панели.")
         return
 
@@ -245,25 +250,25 @@ def _render_overview(ctx: dict | None = None):
 
     left, right = st.columns(2)
     with left:
-        st.subheader("Проектное взаимодействие по стадиям")
+        ui.section("Проектное взаимодействие по стадиям")
         stage_summary = (filtered.groupby("Стадия", dropna=False)
                          .agg(Записей=("Проект", "size"), Проектов=("Проект", "nunique"),
                               Предложения=("Стоимость для клиента, руб.", "sum"),
                               Заказы=("Заказы, руб.", "sum"))
                          .sort_values("Записей", ascending=False))
         _summary_chart(stage_summary[["Записей"]], "project_stages", "Количество записей по стадиям")
-        st.dataframe(stage_summary.style.format({"Предложения": "{:,.0f}", "Заказы": "{:,.0f}"}), use_container_width=True)
+        st.dataframe(stage_summary.style.format({"Предложения": "{:,.0f}", "Заказы": "{:,.0f}"}), width="stretch")
     with right:
-        st.subheader("ТОП-10 дистрибьюторов по стоимости предложений")
+        ui.section("ТОП-10 дистрибьюторов по стоимости предложений")
         dist_summary = (filtered.groupby("Дистрибьютор", dropna=False)
                         .agg(Проектов=("Проект", "nunique"), Записей=("Проект", "size"),
                              Предложения=("Стоимость для клиента, руб.", "sum"),
                              Заказы=("Заказы, руб.", "sum"))
                         .sort_values("Предложения", ascending=False))
         _summary_chart(dist_summary.head(10)[["Предложения"]], "project_top_distributors", "ТОП-10 дистрибьюторов по стоимости предложений")
-        st.dataframe(dist_summary.head(10).style.format({"Предложения": "{:,.0f}", "Заказы": "{:,.0f}"}), use_container_width=True)
+        st.dataframe(dist_summary.head(10).style.format({"Предложения": "{:,.0f}", "Заказы": "{:,.0f}"}), width="stretch")
 
-    st.subheader("Сводная таблица: дистрибьютор → город")
+    ui.section("Сводная таблица: дистрибьютор → город")
     distributor_city = (filtered.groupby(["Дистрибьютор", "Город"], dropna=False)
                         .agg(Проектов=("Проект", "nunique"), Записей=("Проект", "size"),
                              Стоимость_предложений=("Стоимость для клиента, руб.", "sum"),
@@ -273,9 +278,9 @@ def _render_overview(ctx: dict | None = None):
                         .sort_values("Стоимость_предложений", ascending=False))
     st.dataframe(distributor_city.style.format({
         "Стоимость_предложений": "{:,.0f}", "Стоимость_дистрибьютора": "{:,.0f}", "Заказы": "{:,.0f}"
-    }), use_container_width=True, hide_index=True)
+    }), width="stretch", hide_index=True)
 
-    st.subheader("Динамика по месяцам")
+    ui.section("Динамика по месяцам")
     monthly = (filtered.dropna(subset=["Месяц"]).groupby("Месяц")
                .agg(Проектов=("Проект", "nunique"), Записей=("Проект", "size"),
                     Предложения=("Стоимость для клиента, руб.", "sum"),
@@ -283,13 +288,13 @@ def _render_overview(ctx: dict | None = None):
     if not monthly.empty:
         m1, m2 = st.columns(2)
         with m1:
-            st.caption("Стоимость предложений, руб.")
+            ui.section("Стоимость предложений, руб.")
             _summary_chart(monthly[["Предложения"]], "project_monthly_offers", "Стоимость предложений по месяцам", line=True)
         with m2:
-            st.caption("Сумма заказов, руб.")
+            ui.section("Сумма заказов, руб.")
             _summary_chart(monthly[["Заказы"]], "project_monthly_orders", "Сумма заказов по месяцам", line=True)
 
-    st.subheader("Детализация проектных записей")
+    ui.section("Детализация проектных записей")
     detail_columns = [
         "Проектный запрос", "Проект", "Подотрасль", "Объект / предложение",
         "Дистрибьютор", "Город", "Конечный клиент", "Стадия", "Ответственный",
@@ -297,7 +302,7 @@ def _render_overview(ctx: dict | None = None):
         "Стоимость для клиента, руб.", "Стоимость для дистрибьютора, руб.", "Заказы, руб.",
     ]
     st.dataframe(filtered[detail_columns].sort_values("Дата создания", ascending=False),
-                 use_container_width=True, hide_index=True)
+                 width="stretch", hide_index=True)
 
     export = BytesIO()
     with pd.ExcelWriter(export, engine="openpyxl") as writer:

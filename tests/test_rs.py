@@ -54,7 +54,7 @@ class RussianLightTests(unittest.TestCase):
         app = self.app(plan=True)
         self.healthy(app)
         self.assertEqual([t.label for t in app.tabs],
-                         ['📊 Обзор', '📈 Динамика', '🏙 По Офисам', '🎯 План'])
+                         ['📊 Обзор', '📈 Динамика', '🏙 По Офисам', '🎯 План', 'Исходные данные'])
         self.assertEqual(len(app.tabs[0].get('plotly_chart')), 4)
         self.assertEqual(len(app.tabs[1].get('plotly_chart')), 5)
         self.assertEqual(len(app.tabs[2].get('plotly_chart')), 4)

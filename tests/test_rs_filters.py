@@ -1,3 +1,4 @@
+from ui_assertions import metric_value
 from pathlib import Path
 from unittest import TestCase
 
@@ -111,10 +112,10 @@ with patch('data_loader.load_sales',return_value=sales):
         app.multiselect(key='sales_dist').set_value(['Другой']).run()
         self.healthy(app)
         rs_tab = next(tab for tab in app.tabs if tab.label == '🟦 Русский Свет')
-        fact = next(m.value for m in rs_tab.metric if m.label == 'Факт 2026')
+        fact = metric_value(rs_tab, 'Факт 2026')
         self.assertEqual(fact, '800')
         app.multiselect(key='rs_sidebar_cities').set_value(['Тверь']).run()
         self.healthy(app)
         rs_tab = next(tab for tab in app.tabs if tab.label == '🟦 Русский Свет')
-        self.assertEqual(next(m.value for m in rs_tab.metric if m.label == 'Факт 2026'), '400')
+        self.assertEqual(metric_value(rs_tab, 'Факт 2026'), '400')
         self.assertEqual(app.multiselect(key='sales_dist').value, ['Другой'])

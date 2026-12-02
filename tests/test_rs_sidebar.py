@@ -10,7 +10,8 @@ class SidebarPlanTests(TestCase):
         self.assertFalse(app.exception, [e.message for e in app.exception])
         uploaders = app.sidebar.get('file_uploader')
         self.assertNotIn('План продаж РС', [w.label for w in uploaders])
-        self.assertIn('Файл плана (.csv)', [w.label for w in uploaders])
+        self.assertNotIn('Файл плана (.csv)', [w.label for w in uploaders])
+        self.assertIn('Еженедельная отчетность (.xlsx)', [w.label for w in uploaders])
 
     def test_upload_does_not_overwrite_manual_edits_on_rerun(self):
         source = '''

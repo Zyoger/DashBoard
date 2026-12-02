@@ -1,0 +1,151 @@
+import re
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import patch
+
+import pandas as pd
+from streamlit.testing.v1 import AppTest
+from weekly_analytics import parse_weekly, potential_snapshot, office_summary, SUMMARY_NAMES
+
+
+class Sheet:
+    """Типизированная книга для проверки парсера без генерации Excel-файлов."""
+    title = "1кв"
+    max_column = 7
+
+    def __init__(self):
+        self.cells = {}
+        self.max_row = 1
+
+    def put(self, row, column, value):
+        address = f"{chr(64 + column)}{row}"
+        self.cells[address] = SimpleNamespace(row=row, column=column, coordinate=address,
+            value=value, data_type="f" if isinstance(value, str) and value.startswith("=") else "n")
+        self.max_row = max(self.max_row, row)
+
+    def cell(self, row, column):
+        address = f"{chr(64 + column)}{row}"
+        return self.cells.get(address, SimpleNamespace(row=row, column=column,
+            coordinate=address, value=None, data_type="n"))
+
+    def __getitem__(self, address):
+        col, row = re.fullmatch(r"([A-Z])(\d+)", address).groups()
+        return self.cell(int(row), ord(col) - 64)
+
+    def iter_rows(self, max_row=None):
+        for row in range(1, (max_row or self.max_row) + 1):
+            yield tuple(self.cell(row, col) for col in range(1, 8))
+
+
+class Book:
+    sheetnames = ["1кв"]
+
+    def __init__(self, sheet):
+        self.sheet = sheet
+
+    def __iter__(self):
+        return iter([self.sheet])
+
+    def __getitem__(self, name):
+        return self.sheet
+
+    def close(self):
+        pass
+
+
+def workbook_pair():
+    formula, cached = Sheet(), Sheet()
+    labels = ["Дистрибьютор", "период", "план", "факт", "% выполнения", "Потенциальные отгрузки"]
+    for col, label in enumerate(labels, 2):
+        formula.put(1, col, label)
+        cached.put(1, col, label)
+    names = ["ЭТМ А", "Русский Свет Б"] + sorted(SUMMARY_NAMES - {"Толедо Север"})
+    row_numbers = {}
+    for name in names:
+        for month, text in [(1, "январь"), (2, "февраль")]:
+            row = formula.max_row + 1
+            row_numbers[(name, month)] = row
+            for col, value in [(2, name), (3, text), (4, 100.), (5, 50.), (7, 10. if month == 1 else 20.)]:
+                formula.put(row, col, value)
+                cached.put(row, col, value)
+    for region, office in [("Север", "ЭТМ А"), ("Юг", "Русский Свет Б")]:
+        for month in [1, 2]:
+            formula.put(row_numbers[(region, month)], 5, f"=E{row_numbers[(office, month)]}")
+    return formula, cached
+
+
+class WeeklyTests(TestCase):
+    def parse(self, formula, cached):
+        with patch("weekly_analytics.load_workbook", side_effect=[Book(cached), Book(formula)]):
+            return parse_weekly(b"fixture")
+
+    def test_parser_excludes_summaries_and_derives_regions(self):
+        formula, cached = workbook_pair()
+        parsed = self.parse(formula, cached)
+        self.assertEqual(len(parsed["offices"]), 4)
+        mapping = parsed["offices"].drop_duplicates("office").set_index("office").region.to_dict()
+        self.assertEqual(mapping, {"ЭТМ А": "Север", "Русский Свет Б": "Юг"})
+        self.assertEqual(len(parsed["regions"]), 4)
+        self.assertEqual(len(parsed["networks"]), 12)
+
+    def test_parser_rejects_bad_number_and_missing_formula_cache(self):
+        formula, cached = workbook_pair()
+        cached.put(2, 4, "плохое число")
+        with self.assertRaisesRegex(ValueError, "некорректное число"):
+            self.parse(formula, cached)
+        formula, cached = workbook_pair()
+        formula.put(2, 5, "=1+2")
+        cached.put(2, 5, None)
+        with self.assertRaisesRegex(ValueError, "Пересохраните"):
+            self.parse(formula, cached)
+
+    def test_parser_rejects_duplicate_office_month(self):
+        formula, cached = workbook_pair()
+        for sheet in [formula, cached]:
+            row = sheet.max_row + 1
+            for col, value in [(2, "ЭТМ А"), (3, "январь"), (4, 100), (5, 50)]:
+                sheet.put(row, col, value)
+        with self.assertRaisesRegex(ValueError, "повторяются"):
+            self.parse(formula, cached)
+
+    def test_potential_is_one_common_snapshot_without_fallback(self):
+        rows = pd.DataFrame({"office": ["А", "А", "Б", "Б"], "quarter": [1]*4,
+            "month": [1, 2, 1, 2], "plan": [100]*4, "actual": [20, 40, 10, 30],
+            "potential": [900., 0., 700., None]})
+        snapshot = potential_snapshot(rows, 1, [1, 2])
+        self.assertEqual(snapshot, 2)
+        summary = office_summary(rows, snapshot)
+        self.assertEqual(summary.loc["А", "potential"], 0)
+        self.assertTrue(pd.isna(summary.loc["Б", "potential"]))
+        self.assertEqual(summary.loc["А", "expected"], 60)
+        self.assertEqual(summary.loc["А", "expected_execution"], 30)
+        self.assertEqual(potential_snapshot(rows, 1, [1]), 1)
+
+    def test_weekly_only_app_and_independent_filters(self):
+        formula, cached = workbook_pair()
+        data = self.parse(formula, cached)
+        source = '''
+import runpy
+import streamlit as st
+from unittest.mock import patch
+st.session_state.setdefault('weekly_bytes', b'fixture')
+with patch('tabs.tab_weekly._read_weekly',return_value=st.session_state['fixture']):
+    runpy.run_path(APP,run_name='__main__')
+'''.replace("APP", repr(str(Path(__file__).resolve().parents[1] / "app.py")))
+        app = AppTest.from_string(source, default_timeout=30)
+        app.session_state["fixture"] = data
+        app.run()
+        self.assertFalse(app.exception, app.exception)
+        weekly = next(t for t in app.tabs if t.label == "📋 Еженедельная отчетность")
+        self.assertEqual([t.label for t in weekly.tabs], ["Обзор", "По офисам", "Исходные данные"])
+        app.multiselect(key="weekly_filter_networks").set_value(["ЭТМ"]).run()
+        self.assertFalse(app.exception, app.exception)
+        self.assertEqual(app.multiselect(key="weekly_filter_offices").value, ["ЭТМ А"])
+        self.assertIsNone(app.session_state["sales_bytes"])
+        self.assertIsNone(app.session_state["etm_bytes"])
+        app.multiselect(key="weekly_filter_networks").set_value(["ЭТМ", "Русский Свет"]).run()
+        self.assertEqual(len(app.multiselect(key="weekly_filter_offices").value), 2)
+        app.button(key="clear_weekly").click().run()
+        self.assertIsNone(app.session_state["weekly_bytes"])
+        self.assertFalse(app.exception, app.exception)

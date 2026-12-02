@@ -7,9 +7,9 @@ import streamlit as st
 from data_loader import load_sales
 from plans import load_plans
 from project_analytics import validate_offers, month_bounds, distributor_group
-from tabs import tab_dynamics, tab_project, tab_rs, tab_etm, tab_partners, tab_test
+from tabs import tab_dynamics, tab_project, tab_rs, tab_etm, tab_partners, tab_test, tab_weekly
 
-APP_VERSION = "1.2.17"
+APP_VERSION = "1.3.1"
 
 st.set_page_config(page_title="Dashboard DKS", layout="wide")
 
@@ -27,6 +27,7 @@ MAIN_TAB_FILTERS = {
     "🟦 Русский Свет": "main_filter_rs",
     "👥 Партнеры": "main_filter_partners",
     "🤝 Проектное взаимодействие": "main_filter_project",
+    "📋 Еженедельная отчетность": "main_filter_weekly",
 }
 
 
@@ -54,6 +55,8 @@ if "etm_engine" not in st.session_state:
     st.session_state["etm_engine"] = "openpyxl"
 if "project_bytes" not in st.session_state:
     st.session_state["project_bytes"] = None
+if "weekly_bytes" not in st.session_state:
+    st.session_state["weekly_bytes"] = None
 if "plans_df" not in st.session_state:
     # стартовый план из data/plans.csv, если файл есть в репозитории
     st.session_state["plans_df"] = load_plans()
@@ -161,6 +164,18 @@ with st.sidebar:
                         st.session_state.pop(state_key, None)
                 st.cache_data.clear()
                 st.rerun()
+
+            weekly_upload = st.file_uploader(
+                "Еженедельная отчетность (.xlsx)", type=["xlsx"], key="weekly_file_uploader"
+            )
+            if weekly_upload is not None:
+                payload = weekly_upload.getvalue()
+                if payload != st.session_state["weekly_bytes"]:
+                    st.session_state["weekly_bytes"] = payload
+                    st.session_state["weekly_filename"] = weekly_upload.name
+                    tab_weekly.reset_filters()
+            if st.session_state["weekly_bytes"] is not None:
+                st.button("Очистить еженедельную отчетность", key="clear_weekly", on_click=tab_weekly.clear_source)
 
             st.caption("Файлы обрабатываются в памяти и нигде не сохраняются.")
 
@@ -470,6 +485,14 @@ with st.sidebar:
         with st.expander("👥 Фильтры партнёров", expanded=True, key="main_filter_partners", on_change="rerun"):
             st.info("Для раздела «Партнеры» фильтры пока не предусмотрены.")
 
+    weekly_context = None
+    if st.session_state["weekly_bytes"] is not None:
+        with st.expander("📋 Фильтры еженедельной отчетности",
+                         expanded=st.session_state.get("main_dashboard_tab") == "📋 Еженедельная отчетность",
+                         key="main_filter_weekly", on_change="rerun"):
+            weekly_context = tab_weekly.sidebar_filters(
+                st.session_state["weekly_bytes"], st.session_state.get("weekly_filename", "Еженедельная отчетность.xlsx")
+            )
     st.caption(f"Версия приложения: **{APP_VERSION}**")
 
 # =====================================================================
@@ -477,7 +500,8 @@ with st.sidebar:
 # =====================================================================
 if (st.session_state["sales_bytes"] is None
         and st.session_state["etm_bytes"] is None
-        and st.session_state["project_bytes"] is None):
+        and st.session_state["project_bytes"] is None
+        and st.session_state["weekly_bytes"] is None):
     st.title("📊 Dashboard DKS")
     st.markdown(
         """
@@ -487,10 +511,11 @@ if (st.session_state["sales_bytes"] is None
         - **🟦 Русский Свет** — динамика продаж, офисы и выполнение плана;
         - **🟧 ЭТМ** — выполнение плана, динамика, офисы и товарные разрезы;
         - **👥 Партнеры** — раздел в разработке.
+        - **📋 Еженедельная отчетность** — независимый отчет по офисам, сетям, Северу и Югу с актуальным потенциалом.
 
         **Как начать:**
         1. В боковой панели откройте **«📂 Загрузка данных»**.
-        2. Загрузите нужные файлы: данные из Аналайзера, выгрузку ЭТМ или файлы проектного взаимодействия.
+        2. Загрузите нужные файлы: данные из Аналайзера, выгрузку ЭТМ, файлы проектного взаимодействия или еженедельную отчетность.
         3. После загрузки выберите раздел и настройте его фильтры в боковой панели.
         4. Для сравнения проектных показателей загрузите файлы за оба года и выберите месяцы сравнения.
 
@@ -525,12 +550,13 @@ ctx = {
 # =====================================================================
 # ВКЛАДКИ — только визуализация и аналитика
 # =====================================================================
-tab_dynamics_view, tab_etm_view, tab_rs_view, tab_partners_view, tab_project_view, tab_test_view = st.tabs([
+tab_dynamics_view, tab_etm_view, tab_rs_view, tab_partners_view, tab_project_view, tab_weekly_view, tab_test_view = st.tabs([
     "📈 Динамика",
     "🟧 ЭТМ",
     "🟦 Русский Свет",
     "👥 Партнеры",
     "🤝 Проектное взаимодействие",
+    "📋 Еженедельная отчетность",
     "🧪 Тест",
 ], key="main_dashboard_tab", on_change=_on_main_tab_change)
 
@@ -559,6 +585,9 @@ with tab_partners_view:
         st.info("Для работы раздела загрузите файл продаж в боковой панели.")
     else:
         tab_partners.render(ctx)
+
+with tab_weekly_view:
+    tab_weekly.render(weekly_context)
 
 if tab_test_view.open:
     with tab_test_view:

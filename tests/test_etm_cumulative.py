@@ -16,7 +16,7 @@ class EtmCumulativeExecutionTests(TestCase):
                              "Факт_3_2026": [30, 30], "План_3_2026": [60, 370]})
         context = {"period_start": 2, "period_end": 3,
                    "overview_dimensions": {"Товарная категория": (rows, [2, 3])}}
-        with patch("tabs.tab_etm.st") as ui:
+        with patch("tabs.tab_etm.st") as ui, patch("dashboard_ui.st", new=ui):
             _render_cumulative_dimensions(context)
         figure = ui.plotly_chart.call_args.args[0]
         fact, plan = figure.data
@@ -37,7 +37,7 @@ class EtmCumulativeExecutionTests(TestCase):
                              "План_2_2026": [20] * 8 + [0, 0, 100, 100]})
         context = {"period_start": 2, "period_end": 2,
                    "overview_dimensions": {"Специализация": (rows, [2])}}
-        with patch("tabs.tab_etm.st") as ui:
+        with patch("tabs.tab_etm.st") as ui, patch("dashboard_ui.st", new=ui):
             _render_cumulative_dimensions(context)
         self.assertEqual(ui.plotly_chart.call_count, 1)
         figure = ui.plotly_chart.call_args.args[0]
