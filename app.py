@@ -6,10 +6,12 @@ import streamlit as st
 
 from data_loader import load_sales
 from plans import load_plans
+from winter_theme import render_new_year_theme
 from project_analytics import validate_offers, month_bounds, distributor_group
 from tabs import tab_dynamics, tab_project, tab_rs, tab_etm, tab_partners, tab_test, tab_weekly
 
 APP_VERSION = "1.3.1"
+NEW_YEAR_THEME = True
 
 st.set_page_config(page_title="Dashboard DKS", layout="wide")
 
@@ -177,7 +179,7 @@ with st.sidebar:
             if st.session_state["weekly_bytes"] is not None:
                 st.button("Очистить еженедельную отчетность", key="clear_weekly", on_click=tab_weekly.clear_source)
 
-            st.caption("Файлы обрабатываются в памяти и нигде не сохраняются.")
+            st.caption("Файлы обрабатываются только в памяти текущей сессии.")
 
     # ------------------------- ПРОДАЖИ -------------------------------
     sales = None
@@ -494,6 +496,12 @@ with st.sidebar:
                 st.session_state["weekly_bytes"], st.session_state.get("weekly_filename", "Еженедельная отчетность.xlsx")
             )
     st.caption(f"Версия приложения: **{APP_VERSION}**")
+    winter_enabled = NEW_YEAR_THEME and st.toggle(
+        "Новогодняя тема", value=True, key="winter_theme_enabled"
+    )
+
+if winter_enabled:
+    render_new_year_theme()
 
 # =====================================================================
 # СТАРТОВЫЙ ЭКРАН — пока не загружен ни один источник данных
@@ -502,26 +510,9 @@ if (st.session_state["sales_bytes"] is None
         and st.session_state["etm_bytes"] is None
         and st.session_state["project_bytes"] is None
         and st.session_state["weekly_bytes"] is None):
-    st.title("📊 Dashboard DKS")
-    st.markdown(
-        """
-        **Что внутри:**
-        - **📈 Динамика** — продажи, сравнение годов, план-факт, города и сводная таблица;
-        - **🤝 Проектное взаимодействие** — предложения и заказы, динамика и аналитика дистрибьюторов;
-        - **🟦 Русский Свет** — динамика продаж, офисы и выполнение плана;
-        - **🟧 ЭТМ** — выполнение плана, динамика, офисы и товарные разрезы;
-        - **👥 Партнеры** — раздел в разработке.
-        - **📋 Еженедельная отчетность** — независимый отчет по офисам, сетям, Северу и Югу с актуальным потенциалом.
-
-        **Как начать:**
-        1. В боковой панели откройте **«📂 Загрузка данных»**.
-        2. Загрузите нужные файлы: данные из Аналайзера, выгрузку ЭТМ, файлы проектного взаимодействия или еженедельную отчетность.
-        3. После загрузки выберите раздел и настройте его фильтры в боковой панели.
-        4. Для сравнения проектных показателей загрузите файлы за оба года и выберите месяцы сравнения.
-
-        Файлы обрабатываются только в памяти сессии и нигде не сохраняются.
-        """
-    )
+    st.title("Аналитика продаж ДКС")
+    st.markdown("Откройте **«Загрузка данных»** в боковой панели и добавьте файл нужного источника.")
+    st.html(Path(__file__).resolve().parent / "assets" / "start_page.html")
     st.stop()
 
 # =====================================================================

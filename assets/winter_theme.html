@@ -1,0 +1,89 @@
+<style>
+  .dkc-winter {
+    position: fixed;
+    inset: 0;
+    z-index: 999;
+    overflow: hidden;
+    pointer-events: none;
+    user-select: none;
+  }
+  .dkc-winter-scene {
+    position: absolute;
+    right: 6px;
+    bottom: 4px;
+    width: clamp(72px, 8vw, 124px);
+    aspect-ratio: 4 / 5;
+    background: url("data:image/webp;base64,{{fir}}") center top / auto 94% no-repeat;
+  }
+  .dkc-winter-gift {
+    position: absolute;
+    bottom: 0;
+    left: 13%;
+    width: 43%;
+    height: 19%;
+    border-radius: 2px;
+    background: url("data:image/svg+xml;base64,{{logo}}") center 68% / 86% auto no-repeat,
+      linear-gradient(to bottom, #f8edda 12%, #c9ab7f 13%, #f6e8cd 22%, #dfc59e);
+    box-shadow: inset -3px 0 1px #bda07e, 0 2px 3px #33261c33;
+    transform: rotate(-4deg);
+  }
+  .dkc-winter-gift::before {
+    content: "";
+    position: absolute;
+    width: 15%;
+    height: 19%;
+    left: 28%;
+    background: #ad273a;
+  }
+  .dkc-winter-gift + .dkc-winter-gift {
+    left: 54%;
+    bottom: 1%;
+    width: 36%;
+    height: 15%;
+    transform: rotate(4deg);
+  }
+  .dkc-winter-flakes span {
+    position: absolute;
+    left: var(--x);
+    top: -20px;
+    color: #81a9c5;
+    font: 14px/1 "Segoe UI Symbol", sans-serif;
+    animation: dkc-snowfall var(--fall, 18s) linear var(--delay) infinite,
+      dkc-snow-turn var(--turn-time, 4.7s) ease-in-out var(--delay) infinite alternate;
+  }
+  .dkc-winter-flakes span:nth-child(even) { font-size: 10px; --fall: 22.5s; }
+  .dkc-winter-flakes span:nth-child(3n) { --turn-angle: -16deg; --turn-time: 5.3s; }
+  .dkc-winter-flakes span:nth-child(3n + 1) { --turn-angle: 19deg; --turn-time: 3.8s; }
+  @keyframes dkc-snowfall {
+    0% { opacity: 0; translate: 0 0; }
+    6%, 96% { opacity: .74; }
+    100% { opacity: .5; translate: 24px calc(100dvh + 20px); }
+  }
+  @keyframes dkc-snow-turn {
+    from { transform: rotate(calc(0deg - var(--turn-angle, 12deg))); }
+    to { transform: rotate(var(--turn-angle, 12deg)); }
+  }
+  @media (max-width: 640px) {
+    .dkc-winter-scene { width: 64px; }
+    .dkc-winter-flakes span:nth-child(even) { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) { .dkc-winter-flakes { display: none; } }
+  @media print { .dkc-winter { display: none; } }
+</style>
+<div class="dkc-winter" aria-hidden="true">
+  <div class="dkc-winter-scene">
+    <span class="dkc-winter-gift"></span><span class="dkc-winter-gift"></span>
+  </div>
+  <div class="dkc-winter-flakes">
+    <span style="--x:4%; --delay:-7s">❄</span>
+    <span style="--x:17%; --delay:-3s">❄</span>
+    <span style="--x:31%; --delay:-1s">❄</span>
+    <span style="--x:46%; --delay:-11s">❄</span>
+    <span style="--x:60%; --delay:-5s">❄</span>
+    <span style="--x:73%; --delay:-8s">❄</span>
+    <span style="--x:86%; --delay:-10s">❄</span>
+    <span style="--x:95%; --delay:-4s">❄</span>
+    <span style="--x:47%; --delay:-15s">❄</span>
+    <span style="--x:24%; --delay:-19s">❄</span>
+  </div>
+</div>
