@@ -183,3 +183,40 @@ with patch('tabs.tab_weekly._read_weekly',return_value=st.session_state['fixture
         app.button(key="clear_weekly").click().run()
         self.assertIsNone(app.session_state["weekly_bytes"])
         self.assertFalse(app.exception, app.exception)
+
+    def test_network_percentages_keep_values_and_supported_colors_in_both_themes(self):
+        formula, cached = workbook_pair()
+        data = self.parse(formula, cached)
+        network = data["networks"]
+        network.loc[(network.network == "Русский Свет") & (network.region == "Север") &
+                    (network.month == 2), "potential"] = 120.
+        source = '''
+import streamlit as st
+from types import SimpleNamespace
+from unittest.mock import patch
+from tabs import tab_weekly
+data = st.session_state['fixture']
+with patch('tabs.tab_weekly.st.context', SimpleNamespace(theme=SimpleNamespace(type=st.session_state['theme']))):
+    tab_weekly.render({'data': data, 'quarter': 1, 'months': [1, 2],
+        'offices': data['offices'].office.unique().tolist(),
+        'networks': data['offices'].network.unique().tolist(), 'filename': 'fixture.xlsx'})
+'''
+        for theme in ["light", "dark"]:
+            with self.subTest(theme=theme):
+                app = AppTest.from_string(source, default_timeout=30)
+                app.session_state["fixture"] = data
+                app.session_state["theme"] = theme
+                app.run()
+                self.assertFalse(app.exception, app.exception)
+                tables = [t for t in app.dataframe if t.value.index.name == "Регион" and
+                          "Ожидаемое выполнение, %" in t.value.columns]
+                self.assertEqual(len(tables), 2)
+                for table in tables:
+                    self.assertEqual(table.value["Выполнение, %"].tolist(), [50., 50.])
+                    self.assertFalse(table.value[["Выполнение, %", "Ожидаемое выполнение, %"]].isna().any().any())
+                    self.assertNotIn("light-dark", table.proto.arrow_data.styler.styles)
+                    self.assertIn("#ff858d" if theme == "dark" else "#a92735", table.proto.arrow_data.styler.styles)
+                rs = tables[0]
+                self.assertAlmostEqual(rs.value.loc["Юг", "Ожидаемое выполнение, %"], 60.)
+                self.assertAlmostEqual(rs.value.loc["Север", "Ожидаемое выполнение, %"], 110.)
+                self.assertIn("#6bd4a5" if theme == "dark" else "#087f5b", rs.proto.arrow_data.styler.styles)

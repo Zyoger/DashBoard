@@ -201,8 +201,13 @@ def render(ctx):
                 display = regions.rename(columns={"plan":"План", "actual":"Факт", "potential":"Потенциал",
                              "execution":"Выполнение, %", "expected_execution":"Ожидаемое выполнение, %"})
                 display.index.name = "Регион"
+                dark = st.context.theme.type == "dark"
                 def rate_color(value):
-                    return "" if pd.isna(value) else f"color: {'light-dark(#087f5b,#6bd4a5)' if value >= 100 else 'light-dark(#a92735,#ff858d)'}"
+                    if pd.isna(value):
+                        return ""
+                    # Таблица рисуется на canvas и принимает конкретный цвет, а не CSS light-dark().
+                    color = ("#6bd4a5" if dark else "#087f5b") if value >= 100 else ("#ff858d" if dark else "#a92735")
+                    return f"color: {color}"
                 styled = display.style.map(rate_color, subset=["Выполнение, %", "Ожидаемое выполнение, %"])
                 st.dataframe(styled, width="stretch", column_config={c:st.column_config.NumberColumn(format="%.1f" if "%" in c else "%.0f") for c in display.columns},
                              alt=f"{network}: показатели Севера и Юга")
