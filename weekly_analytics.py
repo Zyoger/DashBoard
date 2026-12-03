@@ -108,10 +108,11 @@ def parse_weekly(payload: bytes) -> dict:
         offices["network"] = offices.office.map(lambda name: next((n for n in (*NETWORKS, "Толедо") if name.startswith(n + " ")), "Другие партнеры"))
         offices["region"] = [memberships[q][name] for q, name in zip(offices.quarter, offices.office)]
         regions = all_rows.loc[all_rows.name.isin(["Север", "Юг"])].rename(columns={"name": "region"}).copy()
+        total = all_rows.loc[all_rows.name == "Регион ЦО"].drop(columns="name").copy()
         networks = all_rows.loc[all_rows.name.isin({*NETWORKS, *(f"{n} {r}" for n in NETWORKS for r in ["Север", "Юг"])})].copy()
         networks["network"] = networks.name.map(lambda name: next(n for n in NETWORKS if name == n or name.startswith(n + " ")))
         networks["region"] = [name[len(network):].strip() or "Всего" for name, network in zip(networks.name, networks.network)]
-        return {"offices": offices, "regions": regions, "networks": networks,
+        return {"offices": offices, "regions": regions, "networks": networks, "total": total,
                 "year": next(iter(years)) if len(years) == 1 else None}
     finally:
         values.close()
@@ -133,3 +134,24 @@ def office_summary(frame, potential_month):
     summary["gap"] = (summary.plan - summary.actual).clip(lower=0)
     summary["remaining"] = (summary.plan - summary.expected).clip(lower=0)
     return summary.sort_values("plan", ascending=False, kind="stable")
+
+
+def report_summary(data, quarter, months, potential_month):
+    """Обзор ЦО: готовый итог книги, а не сумма офисов на иной базе.
+
+    Фильтры офисов и сетей относятся к детализации. Для региона выбирается
+    тот же период и один общий актуальный снимок потенциала.
+    """
+    source = data["total"]
+    monthly = source.loc[(source.quarter == quarter) & source.month.isin(months)]
+    monthly = monthly.set_index("month")[["plan", "actual", "potential"]].sort_index()
+    if monthly.empty:
+        raise ValueError("В строках «Регион ЦО» нет данных за выбранный период.")
+    result = monthly[["plan", "actual"]].sum(min_count=1)
+    result["potential"] = monthly.loc[potential_month, "potential"] if potential_month in monthly.index else float("nan")
+    result["expected"] = result.actual + result.potential
+    has_plan = pd.notna(result.plan) and result.plan > 0
+    result["execution"] = result.actual / result.plan * 100 if has_plan else float("nan")
+    result["expected_execution"] = result.expected / result.plan * 100 if has_plan else float("nan")
+    result["remaining"] = max(result.plan - result.expected, 0) if pd.notna(result.expected) else float("nan")
+    return result, monthly

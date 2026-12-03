@@ -5,13 +5,15 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 import dashboard_ui as ui
-from weekly_analytics import parse_weekly, potential_snapshot, office_summary, MONTHS
+from weekly_analytics import parse_weekly, potential_snapshot, office_summary, report_summary, MONTHS
 
 FACT, POT, PLAN = "#4F46E5", "#0D9488", "#B45309"
 
 @st.cache_data(show_spinner="Читаю еженедельную отчетность…")
 def _read_weekly(payload):
-    return parse_weekly(payload)
+    """Схема 2: включает отдельные месячные итоги «Регион ЦО»."""
+    parsed = parse_weekly(payload)
+    return parsed
 
 
 def reset_filters():
@@ -85,9 +87,9 @@ def render(ctx):
         return
     potential_month = potential_snapshot(source, quarter, months)
     table = office_summary(frame, potential_month)
-    plan, actual, potential = (table[c].sum() for c in ["plan", "actual", "potential"])
+    totals, monthly_total = report_summary(data, quarter, months, potential_month)
+    plan, actual, potential = (totals[c] for c in ["plan", "actual", "potential"])
     money = lambda n: f"{n / 1e6:,.1f} млн".replace(",", " ") if pd.notna(n) else "—"
-    ratio = lambda n: f"{n / plan * 100:.1f}%" if plan else "—"
     overview, details, raw = st.tabs(["Обзор", "По офисам", "Исходные данные"])
 
     def meets_plan(value, target):
@@ -206,25 +208,26 @@ def render(ctx):
                              alt=f"{network}: показатели Севера и Юга")
 
     with overview:
-        for col, label, value, good in zip(st.columns(3), ["План", "Факт", "Выполнение плана"], [money(plan), money(actual), ratio(actual)], [None, meets_plan(actual,plan), meets_plan(actual,plan)]):
+        st.subheader("Регион ЦО — итоги за выбранный период", divider="blue")
+        for col, label, value, kind, good in zip(st.columns(3), ["План", "Факт", "Выполнение плана"], [plan, actual, totals.execution], ["money", "money", "percent"], [None, meets_plan(actual,plan), meets_plan(actual,plan)]):
             with col:
-                status_metric(label, value, good, border=True)
-        for col, label, value, good in zip(st.columns(3), ["Потенциал отгрузок", "Ожидаемое выполнение", "Остаток с учетом потенциала"], [money(potential), ratio(actual+potential), money(max(plan-actual-potential,0))], [None, meets_plan(actual+potential,plan), meets_plan(actual+potential,plan)]):
+                ui.metric(label, value, kind=kind, good=good)
+        for col, label, value, kind, good in zip(st.columns(3), ["Потенциал отгрузок", "Ожидаемое выполнение", "Остаток с учетом потенциала"], [potential, totals.expected_execution, totals.remaining], ["money", "percent", "money"], [None, meets_plan(actual+potential,plan), meets_plan(actual+potential,plan)]):
             with col:
-                status_metric(label, value, good, border=True)
+                ui.metric(label, value, kind=kind, good=good)
         region_comparison()
         network_comparison()
         st.subheader("Факт, потенциал и план по офисам", divider="blue")
         all_offices = st.checkbox("Показать все офисы", value=False)
         office_chart(table if all_offices else table.head(15), "overview_offices")
-        st.subheader("Динамика по месяцам", divider="blue")
-        monthly=frame.groupby("month")[["plan","actual","potential"]].sum(min_count=1).sort_index()
+        st.subheader("Динамика региона ЦО по месяцам", divider="blue")
+        monthly = monthly_total
         fig=go.Figure()
         for c,n,color in [("actual","Факт",FACT),("potential","Потенциал",POT)]:
             fig.add_bar(x=[MONTHS[m-1] for m in monthly.index], y=monthly[c], name=n, marker_color=color)
         fig.add_scatter(x=[MONTHS[m-1] for m in monthly.index], y=monthly.plan, mode="lines+markers", name="План", line=dict(color=PLAN,dash="dot"))
         fig.update_layout(barmode="stack", yaxis_title="Сумма, руб.", legend=dict(orientation="h"), height=380)
-        ui.chart(fig, width="stretch", config={"scrollZoom":False}, alt="Помесячные факт, потенциал и план выбранных офисов")
+        ui.chart(fig, width="stretch", config={"scrollZoom":False}, alt="Помесячные факт, потенциал и план региона ЦО из итоговых строк Excel")
         with st.expander("Сводная таблица офисов", expanded=False):
             office_table(table)
     with details:
@@ -245,6 +248,7 @@ def render(ctx):
         office_table(ordered)
     with raw:
         st.subheader("Пояснения к отчету")
+        st.caption("Верхние общие показатели и месячная динамика берутся из строк «Регион ЦО» исходного Excel. План и факт — сумма этих месячных итогов за выбранный период; потенциал — только актуальный месяц. Они учитывают квартал и месяцы, а не фильтры офисов и дистрибьюторов. Детализация офисов использует их собственные исходные суммы на другой базе и не служит итогом региона.")
         st.caption("Итоги Русского Света и ЭТМ взяты из готовых строк сетей и их регионов квартальных листов Excel. Общая сумма сети не складывается повторно с Севером и Югом. Факт и план — за выбранные месяцы, потенциал — за один актуальный месяц. Блоки сетей учитывают период; фильтры офисов и дистрибьюторов применяются к детализации по офисам. Графики сетей используют одну шкалу.")
         st.caption("В разделе «По офисам» Юг показан слева, Север — справа. Принадлежность офисов определяется отдельно для каждого квартала по формулам региональных итогов Excel. Графики имеют одинаковую шкалу и высоту, учитывают фильтры офисов и выбранную сортировку.")
         st.caption("Цвета показателей: зеленый — факт или ожидаемый итог достиг плана (выполнение от 100%), красный — ниже плана. Остаток с учетом потенциала зеленый при закрытии плана, красный при отставании. План и потенциал сами по себе нейтральны; при отсутствии данных или нулевом плане цветовая оценка не ставится.")
@@ -252,7 +256,7 @@ def render(ctx):
         st.caption("Еженедельная отчетность · отдельный источник")
         st.caption("Данные не связаны с другими разделами Dashboard DKS.")
         st.caption(f"Источник: {ctx['filename']} · Год: {data['year'] or 'не указан в книге'}")
-        st.caption(f"{quarter} квартал · {', '.join(MONTHS[m-1].lower() for m in sorted(months))} · {len(table)} офисов · суммы по офисам, без сводных строк Excel")
+        st.caption(f"{quarter} квартал · {', '.join(MONTHS[m-1].lower() for m in sorted(months))} · {len(table)} офисов в детализации. Общие показатели — итог региона ЦО из Excel.")
         missing_actual = int(frame.actual.isna().sum())
         missing_potential = int(table.potential.isna().sum())
         if missing_actual or missing_potential:
@@ -262,7 +266,7 @@ def render(ctx):
         else:
             st.caption("За выбранный период нет заполненного снимка потенциала.")
         st.caption("Потенциал очищен от фактических отгрузок. Ожидаемый итог — факт плюс потенциал; это оценка, а не гарантированная отгрузка. Суммы отображаются в рублях.")
-        st.caption("В обзоре по умолчанию показаны ТОП-15 по плану; переключатель позволяет показать все офисы. Общие показатели рассчитаны по всем выбранным офисам.")
+        st.caption("В обзоре по умолчанию показаны ТОП-15 офисов по плану; переключатель позволяет показать все выбранные офисы. Общие карточки региона рассчитаны независимо от этого списка.")
         st.caption("На месячном графике показаны исторические снимки потенциала каждого месяца. В показатели выше и таблицы входит только последний актуальный снимок выбранного периода.")
         st.subheader("Данные выбранного периода")
         st.caption("Только месячные строки офисов и партнеров. Квартальные итоги и сводные строки не складываются с деталями.")
@@ -274,3 +278,8 @@ def render(ctx):
         regional["month"] = regional.month.map(lambda m: MONTHS[m-1])
         st.dataframe(regional.rename(columns={"region":"Регион","quarter":"Квартал","month":"Месяц","plan":"План","actual":"Факт","potential":"Потенциал"}), width="stretch", hide_index=True,
                      alt="Исходные региональные итоги Север и Юг из квартальных листов")
+        st.subheader("Итоги региона ЦО из отчета")
+        total_rows = monthly_total.reset_index().copy()
+        total_rows["month"] = total_rows.month.map(lambda m: MONTHS[m-1])
+        st.dataframe(total_rows.rename(columns={"month":"Месяц", "plan":"План", "actual":"Факт", "potential":"Потенциал"}),
+                     width="stretch", hide_index=True, alt="Исходные месячные итоги региона ЦО, используемые в общих показателях")

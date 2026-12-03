@@ -6,7 +6,8 @@ from unittest.mock import patch
 
 import pandas as pd
 from streamlit.testing.v1 import AppTest
-from weekly_analytics import parse_weekly, potential_snapshot, office_summary, SUMMARY_NAMES
+from weekly_analytics import parse_weekly, potential_snapshot, office_summary, report_summary, SUMMARY_NAMES
+from ui_assertions import metric_value
 
 
 class Sheet:
@@ -88,6 +89,34 @@ class WeeklyTests(TestCase):
         self.assertEqual(mapping, {"ЭТМ А": "Север", "Русский Свет Б": "Юг"})
         self.assertEqual(len(parsed["regions"]), 4)
         self.assertEqual(len(parsed["networks"]), 12)
+        self.assertEqual(len(parsed["total"]), 2)
+
+    def test_overview_uses_official_total_not_raw_office_sum(self):
+        formula, cached = workbook_pair()
+        data = self.parse(formula, cached)
+        result, monthly = report_summary(data, 1, [1, 2], 2)
+        offices = office_summary(data["offices"], 2)
+        self.assertEqual(result.plan, 200)
+        self.assertEqual(result.actual, 100)
+        self.assertNotEqual(result.plan, offices.plan.sum())
+        self.assertNotEqual(result.actual, offices.actual.sum())
+        self.assertEqual(result.potential, 20)
+        self.assertEqual(result.execution, 50)
+        self.assertEqual(result.expected_execution, 60)
+        self.assertEqual(monthly.index.tolist(), [1, 2])
+        partial, _ = report_summary(data, 1, [2], 2)
+        self.assertEqual(partial.plan, 100)
+        self.assertEqual(partial.actual, 50)
+        self.assertEqual(partial.potential, 20)
+
+    def test_overview_does_not_invent_missing_potential_or_zero_plan_rate(self):
+        data = {"total": pd.DataFrame({"quarter": [1], "month": [1],
+            "plan": [0.], "actual": [20.], "potential": [None]})}
+        result, _ = report_summary(data, 1, [1], None)
+        self.assertTrue(pd.isna(result.potential))
+        self.assertTrue(pd.isna(result.expected_execution))
+        self.assertTrue(pd.isna(result.execution))
+        self.assertTrue(pd.isna(result.remaining))
 
     def test_parser_rejects_bad_number_and_missing_formula_cache(self):
         formula, cached = workbook_pair()
@@ -139,9 +168,14 @@ with patch('tabs.tab_weekly._read_weekly',return_value=st.session_state['fixture
         self.assertFalse(app.exception, app.exception)
         weekly = next(t for t in app.tabs if t.label == "📋 Еженедельная отчетность")
         self.assertEqual([t.label for t in weekly.tabs], ["Обзор", "По офисам", "Исходные данные"])
+        self.assertEqual(metric_value(weekly.tabs[0], "План"), "200")
+        self.assertEqual(metric_value(weekly.tabs[0], "Факт"), "100")
         app.multiselect(key="weekly_filter_networks").set_value(["ЭТМ"]).run()
         self.assertFalse(app.exception, app.exception)
         self.assertEqual(app.multiselect(key="weekly_filter_offices").value, ["ЭТМ А"])
+        weekly = next(t for t in app.tabs if t.label == "📋 Еженедельная отчетность")
+        self.assertEqual(metric_value(weekly.tabs[0], "План"), "200")
+        self.assertEqual(metric_value(weekly.tabs[0], "Факт"), "100")
         self.assertIsNone(app.session_state["sales_bytes"])
         self.assertIsNone(app.session_state["etm_bytes"])
         app.multiselect(key="weekly_filter_networks").set_value(["ЭТМ", "Русский Свет"]).run()
