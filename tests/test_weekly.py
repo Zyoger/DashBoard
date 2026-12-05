@@ -102,7 +102,8 @@ class WeeklyTests(TestCase):
         self.assertNotEqual(result.actual, offices.actual.sum())
         self.assertEqual(result.potential, 20)
         self.assertEqual(result.execution, 50)
-        self.assertEqual(result.expected_execution, 60)
+        self.assertEqual(result.expected_execution, 53)
+        self.assertEqual(result.remaining, 94)
         self.assertEqual(monthly.index.tolist(), [1, 2])
         partial, _ = report_summary(data, 1, [2], 2)
         self.assertEqual(partial.plan, 100)
@@ -170,6 +171,7 @@ with patch('tabs.tab_weekly._read_weekly',return_value=st.session_state['fixture
         self.assertEqual([t.label for t in weekly.tabs], ["Обзор", "По офисам", "Исходные данные"])
         self.assertEqual(metric_value(weekly.tabs[0], "План"), "200")
         self.assertEqual(metric_value(weekly.tabs[0], "Факт"), "100")
+        self.assertEqual(metric_value(weekly.tabs[0], "Ожидаемое выполнение"), "53")
         app.multiselect(key="weekly_filter_networks").set_value(["ЭТМ"]).run()
         self.assertFalse(app.exception, app.exception)
         self.assertEqual(app.multiselect(key="weekly_filter_offices").value, ["ЭТМ А"])
@@ -189,7 +191,7 @@ with patch('tabs.tab_weekly._read_weekly',return_value=st.session_state['fixture
         data = self.parse(formula, cached)
         network = data["networks"]
         network.loc[(network.network == "Русский Свет") & (network.region == "Север") &
-                    (network.month == 2), "potential"] = 120.
+                    (network.month == 2), "potential"] = 400.
         source = '''
 import streamlit as st
 from types import SimpleNamespace
@@ -217,6 +219,6 @@ with patch('tabs.tab_weekly.st.context', SimpleNamespace(theme=SimpleNamespace(t
                     self.assertNotIn("light-dark", table.proto.arrow_data.styler.styles)
                     self.assertIn("#ff858d" if theme == "dark" else "#a92735", table.proto.arrow_data.styler.styles)
                 rs = tables[0]
-                self.assertAlmostEqual(rs.value.loc["Юг", "Ожидаемое выполнение, %"], 60.)
+                self.assertAlmostEqual(rs.value.loc["Юг", "Ожидаемое выполнение, %"], 53.)
                 self.assertAlmostEqual(rs.value.loc["Север", "Ожидаемое выполнение, %"], 110.)
                 self.assertIn("#6bd4a5" if theme == "dark" else "#087f5b", rs.proto.arrow_data.styler.styles)

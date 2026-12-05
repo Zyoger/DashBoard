@@ -124,11 +124,14 @@ def potential_snapshot(source, quarter, months):
     return int(available.max()) if not available.empty else None
 
 
+OFFER_WEIGHT = 0.3
+
+
 def office_summary(frame, potential_month):
     summary = frame.groupby("office")[["plan", "actual"]].sum(min_count=1)
     summary["potential"] = (frame.loc[frame.month == potential_month].set_index("office").potential
                              if potential_month is not None else float("nan"))
-    summary["expected"] = summary.actual + summary.potential
+    summary["expected"] = summary.actual + OFFER_WEIGHT * summary.potential
     summary["execution"] = summary.actual.div(summary.plan.where(summary.plan != 0)).mul(100)
     summary["expected_execution"] = summary.expected.div(summary.plan.where(summary.plan != 0)).mul(100)
     summary["gap"] = (summary.plan - summary.actual).clip(lower=0)
@@ -149,7 +152,7 @@ def report_summary(data, quarter, months, potential_month):
         raise ValueError("В строках «Регион ЦО» нет данных за выбранный период.")
     result = monthly[["plan", "actual"]].sum(min_count=1)
     result["potential"] = monthly.loc[potential_month, "potential"] if potential_month in monthly.index else float("nan")
-    result["expected"] = result.actual + result.potential
+    result["expected"] = result.actual + OFFER_WEIGHT * result.potential
     has_plan = pd.notna(result.plan) and result.plan > 0
     result["execution"] = result.actual / result.plan * 100 if has_plan else float("nan")
     result["expected_execution"] = result.expected / result.plan * 100 if has_plan else float("nan")
