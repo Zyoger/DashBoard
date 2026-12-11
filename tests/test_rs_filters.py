@@ -119,3 +119,44 @@ with patch('data_loader.load_sales',return_value=sales):
         rs_tab = next(tab for tab in app.tabs if tab.label == '🟦 Русский Свет')
         self.assertEqual(metric_value(rs_tab, 'Факт 2026'), '400')
         self.assertEqual(app.multiselect(key='sales_dist').value, ['Другой'])
+
+    def test_dynamics_geography_filters_facts_and_refreshes_dependent_options(self):
+        root = str(Path(__file__).resolve().parents[1] / 'app.py')
+        source = DATA + f'''
+import runpy
+from unittest.mock import patch
+sales = sales.loc[(sales['Город'] != 'Тверь') | (sales['Материал'] == 'А')].copy()
+sales.loc[sales['Город'] == 'Тверь', ['Материал', 'Код_материала']] = 'С'
+st.session_state['sales_bytes']=b'synthetic-geography'
+with patch('data_loader.load_sales',return_value=sales):
+    runpy.run_path({root!r},run_name='__main__')
+'''
+        app = AppTest.from_string(source, default_timeout=30).run()
+
+        def sales_fact():
+            dynamics = next(tab for tab in app.tabs if tab.label == '📈 Динамика')
+            return metric_value(dynamics, 'Продажи 2026')
+
+        self.healthy(app)
+        self.assertEqual(app.multiselect(key='sales_geography').value, ['Север', 'Юг'])
+        self.assertEqual(sales_fact(), '1 000')
+        app.multiselect(key='sales_city').set_value(['Москва']).run()
+        app.multiselect(key='sales_geography').set_value(['Север']).run()
+        self.healthy(app)
+        self.assertEqual(app.multiselect(key='sales_city').value, ['Тверь'])
+        self.assertEqual(app.multiselect(key='sales_dist').value, ['Русский Свет'])
+        self.assertEqual(app.multiselect(key='sales_material').value, ['С'])
+        self.assertEqual(sales_fact(), '200')
+        rs_tab = next(tab for tab in app.tabs if tab.label == '🟦 Русский Свет')
+        self.assertEqual(metric_value(rs_tab, 'Факт 2026'), '600')
+        app.multiselect(key='sales_geography').set_value(['Юг']).run()
+        self.healthy(app)
+        self.assertEqual(app.multiselect(key='sales_city').value, ['Казань', 'Москва'])
+        self.assertEqual(sales_fact(), '800')
+        app.multiselect(key='sales_geography').set_value([]).run()
+        self.healthy(app)
+        self.assertEqual(app.multiselect(key='sales_city').value, [])
+        app.multiselect(key='sales_geography').set_value(['Север', 'Юг']).run()
+        self.healthy(app)
+        self.assertEqual(app.multiselect(key='sales_city').value, ['Казань', 'Москва', 'Тверь'])
+        self.assertEqual(sales_fact(), '1 000')

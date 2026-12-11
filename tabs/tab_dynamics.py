@@ -3,6 +3,11 @@ import dashboard_ui as ui
 import pandas as pd
 import plotly.graph_objects as go
 from io import BytesIO
+from html import escape
+from uuid import uuid4
+import re
+
+from tabs.tab_etm import CURR_YEAR as ETM_CURR_YEAR
 
 # Вариант 3 «Индиго и медный» (см. CHART_PALETTES.md).
 COLOR_BASE = "#94A3B8"
@@ -11,6 +16,113 @@ COLOR_PLAN = "#B45309"
 
 MONTH_NAMES = ["Янв", "Фев", "Мар", "Апр", "Май", "Июн",
                "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"]
+
+_SUMMARY_TABLE = st.components.v2.component(
+    "dks_dynamics_summary_table",
+    html="""
+    <div class="dks-summary-inline"><div class="dks-summary-table"></div></div>
+    <dialog class="dks-summary-fullscreen" aria-label="Сводная таблица — полноэкранный режим">
+        <div class="dks-summary-fullscreen-header">
+            <strong>Сводная таблица</strong>
+            <button type="button" class="dks-summary-view-button dks-summary-close">Закрыть (Esc)</button>
+        </div>
+        <div class="dks-summary-fullscreen-content"></div>
+    </dialog>
+    """,
+    css="""
+    .dks-summary-view-button {
+        border: 1px solid var(--st-border-color, #94A3B8);
+        border-radius: var(--st-button-radius, .5rem);
+        padding: .45rem .8rem; font: inherit; color: var(--st-text-color);
+        background: var(--st-background-color); cursor: pointer;
+    }
+    .dks-summary-view-button:hover { border-color: var(--st-primary-color); color: var(--st-primary-color); }
+    .dks-summary-view-button:focus-visible { outline: 2px solid var(--st-primary-color); outline-offset: 2px; }
+    .dks-summary-fullscreen {
+        position: fixed; inset: 0; width: 100vw; height: 100dvh;
+        max-width: none; max-height: none; margin: 0; border: 0;
+        padding: 12px; box-sizing: border-box; overflow: hidden;
+        background: var(--st-background-color); color: var(--st-text-color);
+    }
+    .dks-summary-fullscreen[open] { display: flex; flex-direction: column; gap: 10px; }
+    .dks-summary-fullscreen-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: 0 0 auto; }
+    .dks-summary-fullscreen-content { flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; }
+    .dks-summary-fullscreen-content > .dks-summary-table { max-height: none; min-height: 0; min-width: 0; flex: 1 1 auto; }
+    .dks-summary-fullscreen .dks-summary-table table { min-width: 100%; }
+    .dks-summary-table { max-width: 100%; max-height: min(70vh, 760px); overflow: auto; }
+    .dks-summary-table thead th { position: sticky; top: 0; z-index: 3; }
+    .dks-summary-table th:first-child, .dks-summary-table td:first-child {
+        position: sticky; left: 0; z-index: 2;
+        box-shadow: 2px 0 0 var(--st-border-color, #94A3B8);
+    }
+    .dks-summary-table thead th:first-child { z-index: 4; }
+    .dks-summary-toggle {
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 22px; height: 22px; margin-right: 7px; padding: 0;
+        vertical-align: middle; font: 600 16px/1 Arial, sans-serif;
+        color: inherit; background: transparent; cursor: pointer;
+        border: 1px solid currentColor; border-radius: 4px;
+    }
+    .dks-summary-toggle:hover { background: var(--st-secondary-background-color); }
+    .dks-summary-toggle:focus-visible { outline: 2px solid var(--st-primary-color); outline-offset: 2px; }
+    .dks-summary-toggle:disabled { cursor: wait; opacity: .65; }
+    """,
+    js="""
+    export default function ({data, parentElement, setTriggerValue}) {
+        const root = parentElement.querySelector('.dks-summary-table');
+        const inline = parentElement.querySelector('.dks-summary-inline');
+        const dialog = parentElement.querySelector('.dks-summary-fullscreen');
+        const fullscreenContent = parentElement.querySelector('.dks-summary-fullscreen-content');
+        const closeButton = parentElement.querySelector('.dks-summary-close');
+        if (!root || !inline || !dialog || !fullscreenContent || !closeButton) return;
+
+        function moveTable(target) {
+            const left = root.scrollLeft;
+            const top = root.scrollTop;
+            target.append(root);
+            root.scrollLeft = left;
+            root.scrollTop = top;
+        }
+        function closeFullscreen() {
+            if (root.parentElement !== inline) moveTable(inline);
+            if (dialog.open) dialog.close();
+        }
+        function openFullscreen() {
+            if (dialog.open) return;
+            dialog.showModal();
+            moveTable(fullscreenContent);
+            closeButton.focus({preventScroll: true});
+        }
+        closeButton.onclick = closeFullscreen;
+        dialog.oncancel = (event) => {
+            event.preventDefault();
+            closeFullscreen();
+        };
+        dialog.onclose = () => {
+            if (root.parentElement !== inline) moveTable(inline);
+        };
+
+        const scrollLeft = root.scrollLeft;
+        const scrollTop = root.scrollTop;
+        root.innerHTML = data?.markup ?? '';
+        root.scrollLeft = scrollLeft;
+        root.scrollTop = scrollTop;
+        for (const button of root.querySelectorAll('button.dks-summary-toggle')) {
+            button.onclick = () => {
+                button.disabled = true;
+                setTriggerValue('toggle', {
+                    distributor: button.dataset.distributor,
+                    expand: button.getAttribute('aria-expanded') !== 'true',
+                });
+            };
+        }
+        if (data?.fullscreen_request && dialog.dataset.openRequest !== data.fullscreen_request) {
+            dialog.dataset.openRequest = data.fullscreen_request;
+            openFullscreen();
+        }
+    }
+    """,
+)
 
 
 def fmt_rub(x: float) -> str:
@@ -39,6 +151,129 @@ def _plan_by_quarter(plans, year_):
          .groupby("Квартал", as_index=False)["План_без_НДС"].sum()
          .rename(columns={"План_без_НДС": "План"}))
     return p if not p.empty else None
+
+
+def _normalized_name(value):
+    return " ".join(str(value).casefold().split())
+
+
+def _office_city(value):
+    """Название города без суффикса офиса ЭТМ (например, Тверь ОП1)."""
+    return re.sub(r"\s+оп\s*(?:№\s*)?\d*$", "", _normalized_name(value))
+
+
+def _summary_plan_amounts(grouped, curr_year, months, etm, rs_plan, col_curr, col_m_curr):
+    """Факт и план по строкам сводной; отсутствующий источник остаётся NaN.
+
+    ЭТМ использует собственные суммы факта и плана, РС — факт из Аналайзера
+    и месячный план филиалов, сохранённый в разделе «План».
+    """
+    result = pd.DataFrame(index=grouped.index, columns=[
+        "fact", "plan", "month_fact", "month_plan",
+    ], dtype=float)
+    dist_names = grouped["Дистрибьютор"].map(_normalized_name)
+
+    if rs_plan is not None and not rs_plan.empty:
+        rs_indices = grouped.index[dist_names == "русский свет"]
+        city_plan = rs_plan.reindex(
+            index=grouped.loc[rs_indices, "Город"], columns=MONTH_NAMES, fill_value=0,
+        ).apply(pd.to_numeric, errors="coerce").fillna(0)
+        city_plan.index = rs_indices
+        result.loc[rs_indices, "fact"] = grouped.loc[rs_indices, col_curr]
+        result.loc[rs_indices, "plan"] = city_plan[[MONTH_NAMES[m - 1] for m in months]].sum(axis=1)
+        result.loc[rs_indices, "month_fact"] = grouped.loc[rs_indices, col_m_curr]
+        result.loc[rs_indices, "month_plan"] = city_plan[MONTH_NAMES[max(months) - 1]]
+
+    if etm is None or etm.empty or curr_year != ETM_CURR_YEAR:
+        return result
+
+    # Тот же охват, что и у ЭТМ по умолчанию: Центр (ЦО), ОП, ПОК DKC.
+    etm = etm.loc[
+        (etm["Макрорегион ДКС"] == "Центр (ЦО)")
+        & (etm["Тип подразделения"] == "ОП")
+        & etm["ПОК"].astype(str).str.startswith("DKC (138+2572")
+    ].copy()
+    etm_cities = grouped.loc[dist_names == "этм", "Город"].map(_normalized_name)
+
+    def match_office(office):
+        exact = etm_cities[etm_cities == _normalized_name(office)]
+        if len(exact) == 1:
+            return exact.index[0]
+        # Несколько ОП одного города суммируются. Не распределяем сумму,
+        # если название офиса неоднозначно соответствует строкам Аналайзера.
+        city = etm_cities[etm_cities == _office_city(office)]
+        return city.index[0] if len(city) == 1 else None
+
+    if etm.empty or etm_cities.empty:
+        return result
+    office_rows = {office: match_office(office) for office in etm["ОП"].unique()}
+    etm["_summary_row"] = etm["ОП"].map(office_rows)
+    for period, fact_field, plan_field in (
+        (months, "fact", "plan"), ([max(months)], "month_fact", "month_plan"),
+    ):
+        actual_cols = [f"Факт_{m}_{curr_year}" for m in period]
+        plan_cols = [f"План_{m}_{curr_year}" for m in period]
+        if not set(actual_cols + plan_cols).issubset(etm.columns):
+            continue
+        totals = etm.groupby("_summary_row")[actual_cols + plan_cols].sum()
+        result.loc[totals.index, fact_field] = totals[actual_cols].sum(axis=1)
+        result.loc[totals.index, plan_field] = totals[plan_cols].sum(axis=1)
+    return result
+
+
+def _summary_plan_execution(amounts):
+    """Отношение сумм, а не среднее процентов городов."""
+    totals = amounts.sum(min_count=1)
+    return tuple(
+        totals[fact] / totals[plan] * 100 if totals[plan] > 0 else float("nan")
+        for fact, plan in (("fact", "plan"), ("month_fact", "month_plan"))
+    )
+
+
+def _summary_sort_key(row, column, ascending):
+    value = row[column]
+    # Прочерки всегда внизу, независимо от направления сортировки.
+    if pd.isna(value):
+        return (1, 0)
+    return (0, value if ascending else -value)
+
+
+def _set_summary_expansion(distributors, expand):
+    collapsed = set(st.session_state.get("dynamics_summary_collapsed", []))
+    if expand:
+        collapsed.difference_update(distributors)
+    else:
+        collapsed.update(distributors)
+    st.session_state["dynamics_summary_collapsed"] = collapsed
+
+
+def _apply_summary_toggle(action, distributors):
+    if not isinstance(action, dict):
+        return
+    distributor = action.get("distributor")
+    expand = action.get("expand")
+    if isinstance(distributor, str) and distributor in distributors and isinstance(expand, bool):
+        _set_summary_expansion([distributor], expand)
+
+
+def _on_summary_toggle(distributors):
+    action = st.session_state.get("dynamics_summary_table", {}).get("toggle")
+    _apply_summary_toggle(action, distributors)
+
+
+def _summary_name_cell(name, level, expanded, is_total):
+    safe_name = escape(str(name), quote=True)
+    if level == 1:
+        return "    └ " + safe_name
+    if is_total:
+        return safe_name
+    action = "Свернуть" if expanded else "Развернуть"
+    label = f"{action} города: {safe_name}"
+    return (
+        f'<button type="button" class="dks-summary-toggle" data-distributor="{safe_name}" '
+        f'aria-expanded="{str(expanded).lower()}" aria-label="{label}" title="{label}">'
+        f'{"−" if expanded else "+"}</button>{safe_name}'
+    )
 
 
 def _render_city_cards(ctx):
@@ -435,6 +670,36 @@ def _render_summary(ctx):
     col_curr = f"Отгрузки {curr_year}"
     col_m_base = f"Отгрузки {last_month_label} {base_year}"
     col_m_curr = f"Отгрузки {last_month_label} {curr_year}"
+    col_execution = f"Выполнение плана {curr_year}, %"
+    col_m_execution = f"Выполнение плана {last_month_label} {curr_year}, %"
+
+    toolbar = st.container(horizontal=True, vertical_alignment="center", gap="small")
+    with toolbar:
+        show_shipments = st.checkbox("Отгрузки", value=True, key="dynamics_summary_shipments")
+        show_shares = st.checkbox("Доля", value=True, key="dynamics_summary_shares")
+        show_execution = st.checkbox("Выполнение плана", value=True, key="dynamics_summary_execution")
+
+    sort_columns = {
+        "Отгрузки — накопительно": col_curr,
+        "Динамика — накопительно": "Динамика, %",
+        "Динамика — последний месяц": "Динамика мес., %",
+        "Выполнение плана — накопительно": col_execution,
+        "Выполнение плана — последний месяц": col_m_execution,
+    }
+    directions = ["По убыванию", "По возрастанию"]
+    with toolbar:
+        with st.popover("Сортировка", icon=":material/sort:"):
+            with st.container(width=340):
+                dist_sort = st.selectbox("Сортировка дистрибьюторов", list(sort_columns), key="dynamics_summary_dist_sort")
+                dist_direction = st.selectbox("Порядок дистрибьюторов", directions, key="dynamics_summary_dist_direction")
+                city_sort = st.selectbox("Сортировка городов", list(sort_columns), key="dynamics_summary_city_sort")
+                city_direction = st.selectbox("Порядок городов", directions, key="dynamics_summary_city_direction")
+
+    rs_plan = st.session_state.get("rs_plans_by_year", {}).get(curr_year)
+    plan_amounts = _summary_plan_amounts(
+        grouped, curr_year, common_months, ctx.get("etm_summary_source"),
+        rs_plan, col_curr, col_m_curr,
+    )
 
     grouped["Изменение, руб."] = grouped[col_curr] - grouped[col_base]
     grouped["Динамика, %"] = grouped.apply(
@@ -454,7 +719,7 @@ def _render_summary(ctx):
     )
 
     # ---------- сборка иерархии: дистрибьютор → город ----------
-    rows = []
+    distributor_blocks = []
     total_base = float(grouped[col_base].sum())
     total_curr = float(grouped[col_curr].sum())
     total_m_base = float(grouped[col_m_base].sum())
@@ -477,8 +742,9 @@ def _render_summary(ctx):
         d_dyn = (d_curr / d_base - 1) * 100 if d_base else (100.0 if d_curr > 0 else 0.0)
         d_m_change = d_m_curr - d_m_base
         d_m_dyn = (d_m_curr / d_m_base - 1) * 100 if d_m_base else (100.0 if d_m_curr > 0 else 0.0)
+        d_execution, d_m_execution = _summary_plan_execution(plan_amounts.loc[dist_rows.index])
 
-        rows.append({
+        distributor_row = {
             "Уровень": 0,
             "Наименование": str(dist),
             col_base: d_base,
@@ -487,17 +753,21 @@ def _render_summary(ctx):
             f"Доля {curr_year}, %": (d_curr / total_curr * 100) if total_curr else 0.0,
             "Изменение, руб.": d_change,
             "Динамика, %": d_dyn,
+            col_execution: d_execution,
             col_m_base: d_m_base,
             col_m_curr: d_m_curr,
             f"Доля {last_month_label} {base_year}, %": (d_m_base / total_m_base * 100) if total_m_base else 0.0,
             f"Доля {last_month_label} {curr_year}, %": (d_m_curr / total_m_curr * 100) if total_m_curr else 0.0,
             "Изменение мес., руб.": d_m_change,
             "Динамика мес., %": d_m_dyn,
-        })
+            col_m_execution: d_m_execution,
+        }
 
         city_rows = dist_rows.sort_values(col_curr, ascending=False)
-        for _, r in city_rows.iterrows():
-            rows.append({
+        city_data = []
+        for idx, r in city_rows.iterrows():
+            execution, m_execution = _summary_plan_execution(plan_amounts.loc[[idx]])
+            city_data.append({
                 "Уровень": 1,
                 "Наименование": str(r["Город"]),
                 col_base: float(r[col_base]),
@@ -506,18 +776,47 @@ def _render_summary(ctx):
                 f"Доля {curr_year}, %": (r[col_curr] / total_curr * 100) if total_curr else 0.0,
                 "Изменение, руб.": float(r["Изменение, руб."]),
                 "Динамика, %": float(r["Динамика, %"]),
+                col_execution: execution,
                 col_m_base: float(r[col_m_base]),
                 col_m_curr: float(r[col_m_curr]),
                 f"Доля {last_month_label} {base_year}, %": (r[col_m_base] / total_m_base * 100) if total_m_base else 0.0,
                 f"Доля {last_month_label} {curr_year}, %": (r[col_m_curr] / total_m_curr * 100) if total_m_curr else 0.0,
                 "Изменение мес., руб.": float(r["Изменение мес., руб."]),
                 "Динамика мес., %": float(r["Динамика мес., %"]),
+                col_m_execution: m_execution,
             })
+        distributor_blocks.append((distributor_row, city_data))
+
+    # Сортируем блоки дистрибьюторов и города внутри каждого блока отдельно.
+    distributor_blocks.sort(key=lambda block: _summary_sort_key(
+        block[0], sort_columns[dist_sort], dist_direction == "По возрастанию",
+    ))
+    distributor_names = sorted({block[0]["Наименование"] for block in distributor_blocks})
+    collapsed = st.session_state.get("dynamics_summary_collapsed", set())
+    expanded = set(distributor_names) - collapsed
+    with toolbar:
+        st.button("Свернуть все", key="dynamics_summary_collapse_all", disabled=not expanded,
+                  on_click=_set_summary_expansion, args=(distributor_names, False))
+        st.button("Развернуть все", key="dynamics_summary_expand_all", disabled=len(expanded) == len(distributor_names),
+                  on_click=_set_summary_expansion, args=(distributor_names, True))
+        fullscreen_request = uuid4().hex if st.button(
+            "На весь экран", key="dynamics_summary_fullscreen", icon=":material/fullscreen:",
+        ) else None
+
+    rows = []
+    display_mask = []
+    for distributor_row, city_data in distributor_blocks:
+        rows.append(distributor_row)
+        rows.extend(sorted(city_data, key=lambda row: _summary_sort_key(
+            row, sort_columns[city_sort], city_direction == "По возрастанию",
+        )))
+        display_mask.extend([True] + [distributor_row["Наименование"] in expanded] * len(city_data))
 
     total_change = total_curr - total_base
     total_dyn = (total_curr / total_base - 1) * 100 if total_base else (100.0 if total_curr > 0 else 0.0)
     total_m_change = total_m_curr - total_m_base
     total_m_dyn = (total_m_curr / total_m_base - 1) * 100 if total_m_base else (100.0 if total_m_curr > 0 else 0.0)
+    total_execution, total_m_execution = _summary_plan_execution(plan_amounts)
 
     rows.append({
         "Уровень": 0,
@@ -528,15 +827,27 @@ def _render_summary(ctx):
         f"Доля {curr_year}, %": 100.0 if total_curr else 0.0,
         "Изменение, руб.": total_change,
         "Динамика, %": total_dyn,
+        col_execution: total_execution,
         col_m_base: total_m_base,
         col_m_curr: total_m_curr,
         f"Доля {last_month_label} {base_year}, %": 100.0 if total_m_base else 0.0,
         f"Доля {last_month_label} {curr_year}, %": 100.0 if total_m_curr else 0.0,
         "Изменение мес., руб.": total_m_change,
         "Динамика мес., %": total_m_dyn,
+        col_m_execution: total_m_execution,
     })
 
     summary = pd.DataFrame(rows)
+    # Сворачивание влияет только на отображение, Excel содержит все города.
+    summary_view = summary.loc[display_mask + [True]]
+    hidden_columns = set()
+    if not show_shipments:
+        hidden_columns.update([col_base, col_curr, col_m_base, col_m_curr])
+    if not show_shares:
+        hidden_columns.update(col for col in summary.columns if col.startswith("Доля "))
+    if not show_execution:
+        hidden_columns.update([col_execution, col_m_execution])
+    visible_columns = [col for col in summary.columns if col != "Уровень" and col not in hidden_columns]
 
     months_label = ", ".join(MONTH_NAMES[m - 1] for m in common_months)
     ui.note(
@@ -545,12 +856,19 @@ def _render_summary(ctx):
         f"Последний месяц сравнения: {last_month_label}. "
         "Доля рассчитана от общего объёма отгрузок в каждом периоде."
     )
+    if show_execution:
+        ui.note(
+            "Выполнение плана: факт / план за сопоставимые месяцы или последний месяц. "
+            "ЭТМ — факт и план из файла ЭТМ (Центр, ОП, ПОК DKC); Русский Свет — отгрузки "
+            "и месячный план из вкладки «План». ИТОГО по выполнению включает только эти источники. "
+            "При отсутствии данных или положительного плана — прочерк."
+        )
 
     # ---------- отображение: отступы для городов ----------
-    summary_display = summary.drop(columns=["Уровень"]).copy()
+    summary_display = summary_view[visible_columns].copy()
     summary_display["Наименование"] = [
-        ("    └ " + str(name)) if lvl == 1 else str(name)
-        for name, lvl in zip(summary["Наименование"], summary["Уровень"])
+        _summary_name_cell(name, lvl, name in expanded, idx == summary.index[-1])
+        for idx, name, lvl in zip(summary_view.index, summary_view["Наименование"], summary_view["Уровень"])
     ]
 
     # ---------- стилизация ----------
@@ -574,7 +892,7 @@ def _render_summary(ctx):
         col_m_base, col_m_curr,
         f"Доля {last_month_label} {base_year}, %",
         f"Доля {last_month_label} {curr_year}, %",
-        "Изменение мес., руб.", "Динамика мес., %",
+        "Изменение мес., руб.", "Динамика мес., %", col_m_execution,
     }
 
     def _style_row(row):
@@ -615,10 +933,11 @@ def _render_summary(ctx):
             return f"color: {COLOR_DOWN}; font-weight: 600;"
         return ""
 
-    month_cols_list = [col_m_base, col_m_curr,
-                       f"Доля {last_month_label} {base_year}, %",
-                       f"Доля {last_month_label} {curr_year}, %",
-                       "Изменение мес., руб.", "Динамика мес., %"]
+    def _color_execution(value):
+        if pd.isna(value):
+            return ""
+        color = COLOR_UP if value >= 100 else COLOR_DOWN
+        return f"color: {color}; font-weight: 600;"
 
     styled = (
         summary_display
@@ -634,28 +953,29 @@ def _render_summary(ctx):
             f"Доля {curr_year}, %": "{:.0f}%",
             "Изменение, руб.": "{:+,.0f}",
             "Динамика, %": "{:+.0f}%",
+            col_execution: "{:.1f}%",
             col_m_base: "{:,.0f}",
             col_m_curr: "{:,.0f}",
             f"Доля {last_month_label} {base_year}, %": "{:.0f}%",
             f"Доля {last_month_label} {curr_year}, %": "{:.0f}%",
             "Изменение мес., руб.": "{:+,.0f}",
             "Динамика мес., %": "{:+.0f}%",
-        }, thousands=" ", na_rep="—")
+            col_m_execution: "{:.1f}%",
+        }, thousands=" ", na_rep="—", escape=None)
         .set_table_styles([
             {"selector": "thead th",
              "props": [("background-color", "#1f4e79"),
                        ("color", "#ffffff"),
                        ("font-weight", "600"),
-                       ("text-align", "right"),
+                       ("text-align", "center"),
+                       ("vertical-align", "middle"),
                        ("padding", "8px"),
                        ("border-bottom", "2px solid #143a5c")]},
-            {"selector": "thead th:first-child",
-             "props": [("text-align", "left")]},
             *[
                 {"selector": f"thead th:nth-child({i + 1})",
                  "props": [("background-color", COLOR_MONTH_HEADER)]}
                 for i, col in enumerate(summary_display.columns)
-                if col in month_cols_list
+                if col in month_cols
             ],
             {"selector": "tbody td",
              "props": [("padding", "6px 10px"),
@@ -671,27 +991,33 @@ def _render_summary(ctx):
                        ("font-family", "Arial, sans-serif")]},
         ])
     )
+    if show_execution:
+        styled = styled.map(_color_execution, subset=[col_execution, col_m_execution])
 
-    st.markdown(
-        f'<div style="color:{COLOR_TEXT};">{styled.to_html(escape=False)}</div>',
-        unsafe_allow_html=True,
+    _SUMMARY_TABLE(
+        data={"markup": f'<div style="color:{COLOR_TEXT};">{styled.to_html()}</div>',
+              "fullscreen_request": fullscreen_request},
+        key="dynamics_summary_table",
+        on_toggle_change=lambda: _on_summary_toggle(distributor_names),
     )
 
     # ---------- экспорт в Excel ----------
     excel_buffer = BytesIO()
-    export = summary.drop(columns=["Уровень"]).copy()
+    export = summary[visible_columns].copy()
     export["Наименование"] = [
         ("    " + str(name)) if lvl == 1 else str(name)
         for name, lvl in zip(summary["Наименование"], summary["Уровень"])
     ]
     export.to_excel(excel_buffer, index=False, engine="openpyxl")
-    st.download_button(
-        "⬇️ Скачать сводную таблицу (Excel)",
-        data=excel_buffer.getvalue(),
-        file_name=f"Сводная_иерархия_{base_year}_{curr_year}.xlsx",
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        key="download_dynamics_pivot",
-    )
+    with toolbar:
+        st.download_button(
+            "Скачать Excel",
+            data=excel_buffer.getvalue(),
+            file_name=f"Сводная_иерархия_{base_year}_{curr_year}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            key="download_dynamics_pivot",
+            icon=":material/download:",
+        )
 
 
 @ui.report
@@ -703,7 +1029,6 @@ def render(ctx):
     with overview_tab:
         _render_overview(ctx)
     with summary_tab:
-        ui.section("Сводная таблица отгрузок")
         if ctx["base"].empty:
             st.info("По выбранным фильтрам продаж нет данных.")
         else:

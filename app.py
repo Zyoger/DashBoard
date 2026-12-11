@@ -20,7 +20,8 @@ ETM_SHEETS = {
     "Специализации": ("%ВП ГО DKC по спец", "Специализация"),
 }
 
-SALES_FILTER_KEYS = ["sales_city", "sales_dist", "sales_material",
+SALES_GEOGRAPHY_DEPENDENTS = ["sales_city", "sales_dist", "sales_material"]
+SALES_FILTER_KEYS = ["sales_geography", *SALES_GEOGRAPHY_DEPENDENTS,
                      "sales_base_year", "sales_curr_year"]
 
 MAIN_TAB_FILTERS = {
@@ -204,13 +205,20 @@ with st.sidebar:
 
             with st.expander("🔎 Фильтры динамики", expanded=st.session_state.get("main_dashboard_tab", "📈 Динамика") == "📈 Динамика", key="main_filter_sales", on_change="rerun"):
                 st.caption("Эти фильтры не влияют на «Русский Свет»: у него отдельный блок ниже.")
-                cities = sorted(sales["Город"].dropna().unique())
+                zones = sales["Город"].map(tab_etm._city_zone)
+                geography_options = sorted(zones.unique())
+                geography = _multiselect(
+                    "География", geography_options, "sales_geography", default=geography_options,
+                    on_change=_reset_filter_keys, args=(SALES_GEOGRAPHY_DEPENDENTS,),
+                )
+                scoped_sales = sales.loc[zones.isin(geography)]
+                cities = sorted(scoped_sales["Город"].dropna().unique())
                 city = _multiselect("Город", cities, "sales_city", cities)
 
-                dists = sorted(sales["Дистрибьютор"].dropna().unique())
+                dists = sorted(scoped_sales["Дистрибьютор"].dropna().unique())
                 dist = _multiselect("Дистрибьютор", dists, "sales_dist", dists)
 
-                mats = (sales[["Код_материала", "Материал"]]
+                mats = (scoped_sales[["Код_материала", "Материал"]]
                         .drop_duplicates()
                         .sort_values("Код_материала")["Материал"]
                         .tolist())
@@ -231,10 +239,10 @@ with st.sidebar:
                     if base_year == curr_year:
                         st.warning("Базовый и отчётный годы совпадают — YoY будет 0/∞.")
 
-            base = sales[
-                sales["Город"].isin(city)
-                & sales["Дистрибьютор"].isin(dist)
-                & sales["Материал"].isin(material)
+            base = scoped_sales[
+                scoped_sales["Город"].isin(city)
+                & scoped_sales["Дистрибьютор"].isin(dist)
+                & scoped_sales["Материал"].isin(material)
             ].copy()
         except Exception as exc:
             sales_error = str(exc)
@@ -247,6 +255,7 @@ with st.sidebar:
     # --------------------------- ЭТМ ---------------------------------
     etm_context = None
     etm_error = None
+    etm_summary_source = None
 
     # Фильтры ЭТМ показываем только после загрузки файла.
     if st.session_state["etm_bytes"] is not None:
@@ -391,6 +400,21 @@ with st.sidebar:
                 etm_error = str(exc)
                 st.error(f"Не удалось прочитать выгрузку ЭТМ: {exc}")
 
+        # Сводная динамики использует отдельный разрез из того же файла,
+        # независимо от выбранных пользователем фильтров вкладки ЭТМ.
+        if sales is not None:
+            for summary_sheet, summary_dimension in ETM_SHEETS.values():
+                try:
+                    etm_summary_source, _ = tab_etm._read_etm(
+                        st.session_state["etm_bytes"], summary_sheet,
+                        engine=st.session_state["etm_engine"],
+                        expected_dimension=summary_dimension,
+                    )
+                    break
+                except Exception:
+                    # Ошибка источника уже показывается в разделе ЭТМ.
+                    continue
+
     # ---------------------- ПРОЕКТНОЕ ВЗАИМОДЕЙСТВИЕ ----------------------
     project_df = None
     project_filtered_df = None
@@ -530,6 +554,7 @@ ctx = {
     "years": years,
     "sales_error": sales_error,
     "etm": etm_context,
+    "etm_summary_source": etm_summary_source,
     "etm_error": etm_error,
     "project_df": project_df,
     "project_filtered_df": project_filtered_df,
