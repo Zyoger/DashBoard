@@ -10,7 +10,7 @@ from winter_theme import render_new_year_theme
 from project_analytics import validate_offers, month_bounds, distributor_group
 from tabs import tab_dynamics, tab_project, tab_rs, tab_etm, tab_partners, tab_test, tab_weekly
 
-APP_VERSION = "1.3.4"
+APP_VERSION = "1.3.5"
 NEW_YEAR_THEME = True
 
 st.set_page_config(page_title="Dashboard DKS", layout="wide")
@@ -537,6 +537,12 @@ if (st.session_state["sales_bytes"] is None
     st.title("Аналитика продаж ДКС")
     st.markdown("Откройте **«Загрузка данных»** в боковой панели и добавьте файл нужного источника.")
     st.html(Path(__file__).resolve().parent / "assets" / "start_page.html")
+    with st.expander("История изменений", expanded=False, icon=":material/history:"):
+        changelog = Path(__file__).resolve().parent / "CHANGELOG.md"
+        if changelog.is_file():
+            st.markdown(changelog.read_text(encoding="utf-8").removeprefix("# История версий").lstrip())
+        else:
+            st.info("История изменений пока недоступна.")
     st.stop()
 
 # =====================================================================
